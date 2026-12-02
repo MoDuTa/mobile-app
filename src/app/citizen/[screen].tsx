@@ -1,0 +1,69 @@
+import { Stack, router, useLocalSearchParams } from 'expo-router';
+import { Account, DemoLogin, Mileage, Records } from '@/features/citizen/account';
+import { Arrears, Catalog, Checkout, OwnedPasses, PaymentResult, ProductPage } from '@/features/citizen/commerce';
+import { Policy, Search, StationDetail } from '@/features/citizen/explore';
+import { Report } from '@/features/citizen/reports';
+import { Rental, Result, ReturnGuide, RideScreen, Scan, UnlockScreen } from '@/features/citizen/rental';
+import { isDemoBike, products } from '@/features/citizen/data';
+import { useCitizen, type Screen } from '@/features/citizen/session';
+import { HomeButton, Page, TextLine } from '@/features/citizen/ui';
+
+const routes: Record<Screen, { title: string; component: React.ComponentType<{ id?: string; bike?: string }>; public?: boolean }> = {
+  search: { title: '대여소 검색', component: Search, public: true },
+  station: { title: '대여소 상세', component: StationDetail, public: true },
+  policy: { title: '이용 안내', component: Policy, public: true },
+  login: { title: '로그인', component: Login, public: true },
+  terms: { title: '이용 안내', component: Login, public: true },
+  catalog: { title: '지역 이용권', component: Catalog, public: true },
+  product: { title: '이용권 상세', component: ProductPage, public: true },
+  checkout: { title: '결제', component: Checkout },
+  payment: { title: '결제 결과', component: PaymentResult },
+  'passes-owned': { title: '내 이용권', component: OwnedPasses },
+  scan: { title: '자전거 대여', component: Scan, public: true },
+  rental: { title: '대여 확인', component: Rental },
+  unlock: { title: '잠금 해제', component: UnlockScreen },
+  ride: { title: '이용 현황', component: RideScreen },
+  'return-guide': { title: '반납 안내', component: ReturnGuide },
+  result: { title: '이용 결과', component: Result },
+  report: { title: '신고', component: Report },
+  records: { title: '내역', component: Records },
+  mileage: { title: '마일리지', component: Mileage },
+  arrears: { title: '미납 요금', component: Arrears },
+  account: { title: '계정 설정', component: Account },
+};
+
+function Login({ id, bike }: { id?: string; bike?: string }) {
+  const product = products.find((item) => item.id === id);
+  return (
+    <DemoLogin onComplete={() => {
+      if (!product) {
+        router.dismissTo('/profile');
+        return;
+      }
+      router.dismissTo({
+        pathname: '/citizen/[screen]',
+        params: { screen: 'product', id: product.id, ...(bike ? { bike } : {}) },
+      });
+    }} />
+  );
+}
+
+export default function CitizenRoute() {
+  const { screen, id, bike } = useLocalSearchParams<{ screen: string; id?: string; bike?: string }>();
+  const session = useCitizen();
+  const route = Object.prototype.hasOwnProperty.call(routes, screen) ? routes[screen as Screen] : undefined;
+  if (!route) return <Page title="화면을 찾을 수 없어요"><HomeButton /></Page>;
+  const Component = route.component;
+  const showingRide = session.state.ride && (screen === 'rental' || (screen === 'unlock' && !session.state.unlock));
+  const showingResult = screen === 'return-guide' && !session.state.ride;
+  const needsLogin = !route.public && (!session.state.member || !session.state.consent);
+  const title = needsLogin ? '로그인' : showingRide ? '이용 현황' : showingResult ? '이용 결과' : route.title;
+  return (
+    <>
+      <Stack.Screen options={{ title }} />
+      {!session.ready ? <Page title="이용 정보를 불러오는 중"><TextLine kind="muted">잠시만 기다려 주세요.</TextLine></Page> :
+        needsLogin ? <DemoLogin /> :
+        <Component key={screen + ':' + (id ?? '')} id={id} bike={isDemoBike(bike) ? bike : undefined} />}
+    </>
+  );
+}

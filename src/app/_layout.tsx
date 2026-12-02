@@ -1,20 +1,41 @@
 import '../global.css';
 
-import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
+import { Stack } from 'expo-router';
+import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
-import { useColorScheme } from 'react-native';
+import { useEffect } from 'react';
+import { View } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { CitizenProvider } from '@/features/citizen/session';
+import { color } from '@/features/citizen/ui';
+import { font } from '@/features/citizen/typography';
 
-import { AnimatedSplashOverlay } from '@/components/animated-icon';
-import AppTabs from '@/components/app-tabs';
+void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
-SplashScreen.preventAutoHideAsync();
+export default function RootLayout() {
+  const [loaded, error] = useFonts({
+    [font.regular]: require('@/assets/fonts/Pretendard-Regular.otf'),
+    [font.semibold]: require('@/assets/fonts/Pretendard-SemiBold.otf'),
+    [font.bold]: require('@/assets/fonts/Pretendard-Bold.otf'),
+  });
+  useEffect(() => {
+    if (loaded || error) void SplashScreen.hideAsync().catch(() => undefined);
+  }, [loaded, error]);
 
-export default function TabLayout() {
-  const colorScheme = useColorScheme();
+  if (!loaded && !error) return <View style={{ flex: 1, backgroundColor: color.bg }} />;
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <AnimatedSplashOverlay />
-      <AppTabs />
-    </ThemeProvider>
+    <CitizenProvider>
+      <StatusBar style="dark" />
+      <Stack screenOptions={{
+        headerStyle: { backgroundColor: color.bg },
+        headerTintColor: color.ink,
+        headerTitleStyle: { fontFamily: font.semibold },
+        headerShadowVisible: false,
+        contentStyle: { backgroundColor: color.bg },
+      }}>
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen name="citizen/[screen]" options={{ title: '모두타', headerBackButtonDisplayMode: 'minimal' }} />
+      </Stack>
+    </CitizenProvider>
   );
 }
