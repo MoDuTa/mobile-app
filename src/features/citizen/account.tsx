@@ -1,12 +1,15 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, Switch, TouchableOpacity, View } from 'react-native';
-import { cityServiceFor, productFor } from './city-passes';
-import { demoStartingMileage, open, useCitizen } from './session';
+import { cityServiceFor } from './city-passes';
+import { cardLabel, paymentName, paymentStatusLabels, paymentTenant } from './pay-model';
+import { arrearsTotal, demoStartingMileage, open, selectedCard, useCitizen } from './session';
 import { Button, Card, Chip, color, Empty, Field, Icon, InfoRow, MenuRow, Page, TextLine, won } from './ui';
 
 export function ProfileHome() {
   const { state } = useCitizen();
+  const card = state.member ? selectedCard(state) : undefined;
+  const due = arrearsTotal(state);
   return (
     <Page title="내 정보" subtitle="이용 내역과 계정 설정을 확인하세요." tab>
       {state.member ? <Card>
@@ -19,8 +22,9 @@ export function ProfileHome() {
         <Button icon="user" title="체험 계정으로 로그인" onPress={() => open('login')} />
       </Card>}
       {state.ride ? <MenuRow title="이용 중인 자전거" icon="bike" onPress={() => open('ride')} /> : null}
+      <MenuRow title="모두타 페이" icon="wallet" detail={card ? cardLabel(card) : '결제 카드 관리'} onPress={() => open('pay')} />
       <MenuRow title="이용·결제 내역" icon="clock" onPress={() => open('records')} />
-      <MenuRow title="미납 요금" icon="wallet" detail={state.member && state.arrears ? won(state.arrears) : undefined} onPress={() => open('arrears')} />
+      <MenuRow title="미납 요금" icon="wallet" detail={state.member && due ? won(due) : undefined} onPress={() => open('arrears')} />
       <MenuRow title="마일리지" icon="bolt" detail={state.member ? state.balance.toLocaleString('ko-KR') + 'P' : undefined} onPress={() => open('mileage')} />
       <MenuRow title="신고하기" icon="help" onPress={() => open('report')} />
       <MenuRow title="계정 설정" icon="user" onPress={() => open('account')} />
@@ -102,11 +106,9 @@ export function Records() {
     <Page title="이용·결제 내역">
       <Button secondary title={billing ? '이용 내역 보기' : '결제 내역 보기'} onPress={() => setBilling(!billing)} />
       {billing ? state.payments.length ? state.payments.map((payment) => {
-        const product = productFor(payment.productId);
-        const service = cityServiceFor(product?.tenant);
-        const title = product ? product.name : payment.kind === 'pass' ? '이용권 주문' : '미납 결제';
-        const detail = [service?.city, service?.name, won(payment.amount - payment.points)].filter(Boolean).join(' · ');
-        return <MenuRow key={payment.id} title={title} detail={detail} icon="ticket" onPress={() => open(payment.status === 'pending' ? 'checkout' : 'payment', payment.id)} />;
+        const service = cityServiceFor(paymentTenant(payment));
+        const detail = [service?.city, service?.name, won(payment.amount), paymentStatusLabels[payment.status]].filter(Boolean).join(' · ');
+        return <MenuRow key={payment.id} title={paymentName(payment)} detail={detail} icon="ticket" onPress={() => open(payment.status === 'pending' ? 'checkout' : 'payment', payment.id)} />;
       })
         : <Empty title="결제 내역이 없어요" description="체험 주문이 생성되면 여기에 표시돼요." />
         : state.trips.length ? state.trips.map((trip) => <MenuRow key={trip.id} title={trip.station} detail={new Date(trip.ended).toLocaleDateString('ko-KR') + ' · 자전거 ' + trip.bike} icon="bike" onPress={() => open('result', trip.id)} />)
@@ -129,7 +131,7 @@ export function Mileage() {
 export function Account() {
   const { state, change } = useCitizen();
   const [confirm, setConfirm] = useState(false);
-  const blocked = !!state.ride || state.arrears > 0 || state.payments.some((item) => item.status === 'pending' || item.status === 'approving');
+  const blocked = !!state.ride || arrearsTotal(state) > 0 || state.payments.some((item) => item.status === 'pending' || item.status === 'approving' || (item.status === 'paid' && item.fulfillAt && !item.fulfilled));
   return (
     <Page title="계정 설정">
       <Card>
@@ -141,7 +143,7 @@ export function Account() {
         <TextLine kind="muted">{blocked ? '진행 중인 이용, 결제 또는 미납이 있으면 체험 정보를 삭제할 수 없어요.' : '이 기기에 저장된 체험 기록, 이용권, 포인트를 삭제합니다.'}</TextLine>
         <Button title={confirm ? '체험 정보 삭제 확인' : '체험 정보 삭제'} disabled={blocked} secondary onPress={() => {
           if (!confirm) { setConfirm(true); return; }
-          change((value) => ({ ...value, member: false, consent: false, rememberMe: false, passes: [], payments: [], unlock: null, trips: [], reports: [], balance: demoStartingMileage }));
+          change((value) => ({ ...value, member: false, consent: false, rememberMe: false, cards: [], defaultCardId: undefined, debts: [], passes: [], payments: [], unlock: null, trips: [], reports: [], balance: demoStartingMileage }));
           router.dismissTo('/profile');
         }} />
       </Card>

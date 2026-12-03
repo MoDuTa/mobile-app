@@ -9,7 +9,6 @@ const categories = [
   { id: 'fault', title: '자전거 고장', detail: '브레이크, 페달, 잠금장치 등', icon: 'bike' },
   { id: 'loss', title: '자전거 분실', detail: '빌린 자전거의 위치를 찾을 수 없어요.', icon: 'search' },
   { id: 'theft', title: '자전거 도난', detail: '도난이 의심되거나 확인됐어요.', icon: 'lock' },
-  { id: 'inventory', title: '대여소 재고 불일치', detail: '지도에 표시된 수량이 현장과 달라요.', icon: 'pin' },
 ] as const satisfies readonly { id: string; title: string; detail: string; icon: IconName }[];
 
 export function Report({ id }: { id?: string }) {
@@ -76,19 +75,18 @@ export function Report({ id }: { id?: string }) {
   }
 
   const label = isReturn ? '반납 확인 실패' : isUnlock ? '잠금 해제 실패' : category?.title ?? '';
-  const needsStation = isReturn || category?.id === 'inventory';
   const selectedStation = stations.find((station) => station.id === stationId);
-  const availableStations = isReturn ? stations.filter((station) => station.tenant === bikeTenant) : stations;
+  const availableStations = stations.filter((station) => station.tenant === bikeTenant);
 
   function submit() {
     const description = content.trim();
     const bikeNumber = bike.trim();
-    if (needsStation && !selectedStation) {
+    if (isReturn && !selectedStation) {
       setError('대여소를 선택해 주세요.');
       setShowStations(true);
       return;
     }
-    if (!contextual && !needsStation && bikeNumber && !isDemoBike(bikeNumber)) {
+    if (!contextual && bikeNumber && !isDemoBike(bikeNumber)) {
       setError('체험 자전거 번호 012345, 012346, 012347 중 하나를 입력해 주세요.');
       return;
     }
@@ -118,7 +116,7 @@ export function Report({ id }: { id?: string }) {
         <InfoRow label="자전거 번호" value={relatedBike} />
         {isReturn ? <TextLine kind="muted">체험에서는 선택한 대여소를 신고 위치로 사용해요.</TextLine> : null}
       </Card> : null}
-      {needsStation ? <>
+      {isReturn ? <>
         <MenuRow title={selectedStation?.name ?? '대여소 선택 (필수)'} icon="pin"
           detail={selectedStation ? (showStations ? '대여소 선택 닫기' : '대여소 변경') : undefined} onPress={() => setShowStations(!showStations)} />
         {showStations ? availableStations.map((station) => (

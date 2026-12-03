@@ -7,6 +7,7 @@ import { useEffect } from 'react';
 import { View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { CitizenProvider } from '@/features/citizen/session';
+import { StationFeedProvider } from '@/features/citizen/station-feed';
 import { color } from '@/features/citizen/ui';
 import { font } from '@/features/citizen/typography';
 
@@ -25,17 +26,19 @@ export default function RootLayout() {
   if (!loaded && !error) return <View style={{ flex: 1, backgroundColor: color.bg }} />;
   return (
     <CitizenProvider>
-      <StatusBar style="dark" />
-      <Stack screenOptions={{
-        headerStyle: { backgroundColor: color.bg },
-        headerTintColor: color.ink,
-        headerTitleStyle: { fontFamily: font.semibold },
-        headerShadowVisible: false,
-        contentStyle: { backgroundColor: color.bg },
-      }}>
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="citizen/[screen]" options={{ title: '모두타', headerBackButtonDisplayMode: 'minimal' }} />
-      </Stack>
+      <StationFeedProvider>
+        <StatusBar style="dark" />
+        <Stack screenOptions={{
+          headerStyle: { backgroundColor: color.bg },
+          headerTintColor: color.ink,
+          headerTitleStyle: { fontFamily: font.semibold },
+          headerShadowVisible: false,
+          contentStyle: { backgroundColor: color.bg },
+        }}>
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen name="citizen/[screen]" options={{ title: '모두타', headerBackButtonDisplayMode: 'minimal' }} />
+        </Stack>
+      </StationFeedProvider>
     </CitizenProvider>
   );
 }
