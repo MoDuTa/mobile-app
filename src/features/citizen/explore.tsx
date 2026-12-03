@@ -2,6 +2,7 @@ import { Image } from 'expo-image';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { cityServiceFor } from './city-passes';
 import { stationCount, stations, tenantFor, type Station } from './data';
 import { open, useCitizen, type Screen } from './session';
 import { Button, Card, Chip, color, Copy, Empty, Field, Icon, InfoRow, MenuRow, Page, TextLine, type IconName } from './ui';
@@ -116,9 +117,8 @@ export function StationDetail({ id }: { id?: string }) {
     <Page title={station.name} subtitle={station.address}>
       <StationInfo station={station} />
       <MenuRow title="이용·반납 안내" icon="help" onPress={() => open('policy', station.tenant)} />
-      {tenantFor(station.tenant).rental
-        ? <Button title="이용권 보기" icon="ticket" onPress={() => open('catalog', station.tenant)} />
-        : <Empty title="대여소 정보만 제공하는 지역이에요" description="한빛시에서 목 데이터 대여를 체험할 수 있어요." />}
+      {cityServiceFor(station.tenant) ? <Button title="이용권 보기" icon="ticket" onPress={() => open('catalog', station.tenant)} /> : null}
+      {!tenantFor(station.tenant).rental ? <TextLine kind="muted">이 대여소의 실제 대여는 운영사 앱에서 이용해 주세요.</TextLine> : null}
     </Page>
   );
 }

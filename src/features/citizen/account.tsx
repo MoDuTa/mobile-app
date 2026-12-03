@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, Switch, TouchableOpacity, View } from 'react-native';
+import { cityServiceFor, productFor } from './city-passes';
 import { demoStartingMileage, open, useCitizen } from './session';
 import { Button, Card, Chip, color, Empty, Field, Icon, InfoRow, MenuRow, Page, TextLine, won } from './ui';
 
@@ -100,7 +101,13 @@ export function Records() {
   return (
     <Page title="이용·결제 내역">
       <Button secondary title={billing ? '이용 내역 보기' : '결제 내역 보기'} onPress={() => setBilling(!billing)} />
-      {billing ? state.payments.length ? state.payments.map((payment) => <MenuRow key={payment.id} title={payment.kind === 'pass' ? '이용권 주문' : '미납 결제'} detail={won(payment.amount - payment.points)} icon="ticket" onPress={() => open(payment.status === 'pending' ? 'checkout' : 'payment', payment.id)} />)
+      {billing ? state.payments.length ? state.payments.map((payment) => {
+        const product = productFor(payment.productId);
+        const service = cityServiceFor(product?.tenant);
+        const title = product ? product.name : payment.kind === 'pass' ? '이용권 주문' : '미납 결제';
+        const detail = [service?.city, service?.name, won(payment.amount - payment.points)].filter(Boolean).join(' · ');
+        return <MenuRow key={payment.id} title={title} detail={detail} icon="ticket" onPress={() => open(payment.status === 'pending' ? 'checkout' : 'payment', payment.id)} />;
+      })
         : <Empty title="결제 내역이 없어요" description="체험 주문이 생성되면 여기에 표시돼요." />
         : state.trips.length ? state.trips.map((trip) => <MenuRow key={trip.id} title={trip.station} detail={new Date(trip.ended).toLocaleDateString('ko-KR') + ' · 자전거 ' + trip.bike} icon="bike" onPress={() => open('result', trip.id)} />)
           : <Empty title="이용 내역이 없어요" description="체험 대여를 반납하면 여기에 표시돼요." />}

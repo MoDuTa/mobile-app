@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { bikeTenant, isDemoBike, stations, tenantFor } from './data';
 import { type } from './typography';
-import { finishRide, open, passProduct, usable, useCitizen, useClock } from './session';
+import { finishRide, open, passProduct, usableForBike, useCitizen, useClock } from './session';
 import { Button, Card, Chip, color, Copy, Empty, Field, HomeButton, Icon, InfoRow, Page, TextLine, won } from './ui';
 
 export function Scan() {
@@ -67,7 +67,7 @@ export function Rental({ id }: { id?: string }) {
   const { state, change } = useCitizen();
   const [passId, selectPass] = useState<string>();
   const [outcome, setOutcome] = useState<'success' | 'failure' | 'timeout'>('success');
-  const available = state.passes.filter((pass) => usable(pass));
+  const available = state.passes.filter((pass) => usableForBike(pass));
   const pass = available.find((item) => item.id === passId) ?? available[0];
 
   if (!isDemoBike(id)) return <Page title="자전거를 찾을 수 없어요"><Button title="QR 대여" onPress={() => open('scan')} /></Page>;

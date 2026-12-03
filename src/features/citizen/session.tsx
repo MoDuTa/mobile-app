@@ -1,7 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { products, type Product } from './data';
+import { productFor, type Product } from './city-passes';
+import { bikeTenant } from './data';
 
 export type Screen = 'search' | 'station' | 'policy' | 'login' | 'terms' | 'catalog' | 'product' | 'checkout' | 'payment' |
   'passes-owned' | 'scan' | 'rental' | 'unlock' | 'ride' | 'return-guide' | 'result' | 'report' | 'records' | 'mileage' | 'arrears' | 'account';
@@ -116,12 +117,17 @@ export function useCitizen() {
 }
 
 export function passProduct(pass: Pass) {
-  return products.find((item) => item.id === pass.productId);
+  return productFor(pass.productId);
 }
 
 export function usable(pass: Pass, now = Date.now()) {
   const product = passProduct(pass);
-  return !!product && !pass.refunded && (!pass.firstUse || now < pass.firstUse + product.days * 86_400_000);
+  const start = product?.tenant === bikeTenant ? pass.firstUse : pass.created;
+  return !!product && !pass.refunded && (!start || !product.days || now < start + product.days * 86_400_000);
+}
+
+export function usableForBike(pass: Pass, now = Date.now()) {
+  return passProduct(pass)?.tenant === bikeTenant && usable(pass, now);
 }
 
 export function refundable(pass: Pass, state: Demo, now = Date.now()) {
@@ -173,7 +179,7 @@ export function settle(state: Demo, now: number): Demo {
   const request = state.unlock;
   if (!request || request.outcome !== 'success' || now < request.until) return result;
   if (request.mode === 'resume') return { ...result, unlock: null, ride: result.ride && { ...result.ride, temp: false } };
-  const pass = result.passes.find((item) => item.id === request.passId && usable(item, now));
+  const pass = result.passes.find((item) => item.id === request.passId && usableForBike(item, now));
   if (!pass || result.ride) return { ...result, unlock: null };
   return {
     ...result,

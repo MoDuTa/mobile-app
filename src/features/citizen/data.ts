@@ -17,13 +17,6 @@ export const stations: Station[] = [
   { id: 'seoul-station', tenant: 'seoul', name: '뚝섬역', address: '서울 성동구 아차산로', bikes: 8, x: 65, y: 19 },
 ];
 
-export const products = [
-  { id: 'day', name: '1일 이용권', price: 1000, minutes: 60, days: 1 },
-  { id: 'week', name: '7일 이용권', price: 3000, minutes: 60, days: 7 },
-  { id: 'month', name: '30일 이용권', price: 5000, minutes: 60, days: 30 },
-] as const;
-export type Product = (typeof products)[number];
-
 export function stationCount(station: Station) {
   if (station.bikes === null) return '수량 확인 불가';
   const label = tenantFor(station.tenant).rental ? '대여 가능' : '공개 재고';

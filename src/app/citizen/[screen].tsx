@@ -4,7 +4,8 @@ import { Arrears, Catalog, Checkout, OwnedPasses, PaymentResult, ProductPage } f
 import { Policy, Search, StationDetail } from '@/features/citizen/explore';
 import { Report } from '@/features/citizen/reports';
 import { Rental, Result, ReturnGuide, RideScreen, Scan, UnlockScreen } from '@/features/citizen/rental';
-import { isDemoBike, products } from '@/features/citizen/data';
+import { productFor } from '@/features/citizen/city-passes';
+import { bikeTenant, isDemoBike } from '@/features/citizen/data';
 import { useCitizen, type Screen } from '@/features/citizen/session';
 import { HomeButton, Page, TextLine } from '@/features/citizen/ui';
 
@@ -14,7 +15,7 @@ const routes: Record<Screen, { title: string; component: React.ComponentType<{ i
   policy: { title: '이용 안내', component: Policy, public: true },
   login: { title: '로그인', component: Login, public: true },
   terms: { title: '이용 안내', component: Login, public: true },
-  catalog: { title: '지역 이용권', component: Catalog, public: true },
+  catalog: { title: '도시별 서비스', component: Catalog, public: true },
   product: { title: '이용권 상세', component: ProductPage, public: true },
   checkout: { title: '결제', component: Checkout },
   payment: { title: '결제 결과', component: PaymentResult },
@@ -33,7 +34,7 @@ const routes: Record<Screen, { title: string; component: React.ComponentType<{ i
 };
 
 function Login({ id, bike }: { id?: string; bike?: string }) {
-  const product = products.find((item) => item.id === id);
+  const product = productFor(id);
   return (
     <DemoLogin onComplete={() => {
       if (!product) {
@@ -42,7 +43,7 @@ function Login({ id, bike }: { id?: string; bike?: string }) {
       }
       router.dismissTo({
         pathname: '/citizen/[screen]',
-        params: { screen: 'product', id: product.id, ...(bike ? { bike } : {}) },
+        params: { screen: 'product', id: product.id, ...(product.tenant === bikeTenant && bike ? { bike } : {}) },
       });
     }} />
   );
