@@ -4,33 +4,49 @@ import { StyleSheet, Switch, TouchableOpacity, View } from 'react-native';
 import { cityServiceFor } from './city-passes';
 import { cardLabel, paymentName, paymentStatusLabels, paymentTenant } from './pay-model';
 import { arrearsTotal, demoStartingMileage, open, selectedCard, useCitizen } from './session';
-import { Button, Card, Chip, color, Empty, Field, Icon, InfoRow, MenuRow, Page, TextLine, won } from './ui';
+import { type } from './typography';
+import { Button, Card, Chip, color, Copy, Empty, Field, Icon, InfoRow, MenuRow, Page, TextLine, won } from './ui';
 
 export function ProfileHome() {
   const { state } = useCitizen();
   const card = state.member ? selectedCard(state) : undefined;
   const due = arrearsTotal(state);
   return (
-    <Page title="내 정보" subtitle="이용 내역과 계정 설정을 확인하세요." tab>
-      {state.member ? <Card>
-        <Chip>체험 계정</Chip>
-        <TextLine kind="heading">모두타 시민님</TextLine>
-        <TextLine kind="muted">한빛시 자전거 서비스를 체험하고 있어요.</TextLine>
-      </Card> : <Card>
-        <TextLine kind="heading">모두타를 시작해 보세요</TextLine>
-        <TextLine kind="muted">체험 계정으로 이용권 구매와 자전거 대여를 확인할 수 있어요.</TextLine>
-        <Button icon="user" title="체험 계정으로 로그인" onPress={() => open('login')} />
-      </Card>}
+    <Page title="내 정보" tab>
+      {state.member ? (
+        <View style={profileStyles.identity}>
+          <TextLine kind="heading">모두타 시민님</TextLine>
+          <TextLine kind="muted">한빛시 · 체험 계정</TextLine>
+        </View>
+      ) : (
+        <View style={profileStyles.signIn}>
+          <TextLine>로그인하면 이용권을 구매하고 자전거를 빌릴 수 있어요.</TextLine>
+          <Button title="체험 계정 로그인" onPress={() => open('login')} />
+        </View>
+      )}
       {state.ride ? <MenuRow title="이용 중인 자전거" icon="bike" onPress={() => open('ride')} /> : null}
-      <MenuRow title="모두타 페이" icon="wallet" detail={card ? cardLabel(card) : '결제 카드 관리'} onPress={() => open('pay')} />
-      <MenuRow title="이용·결제 내역" icon="clock" onPress={() => open('records')} />
-      <MenuRow title="미납 요금" icon="wallet" detail={state.member && due ? won(due) : undefined} onPress={() => open('arrears')} />
-      <MenuRow title="마일리지" icon="bolt" detail={state.member ? state.balance.toLocaleString('ko-KR') + 'P' : undefined} onPress={() => open('mileage')} />
-      <MenuRow title="신고하기" icon="help" onPress={() => open('report')} />
-      <MenuRow title="계정 설정" icon="user" onPress={() => open('account')} />
+      <View style={profileStyles.section}>
+        <Copy accessibilityRole="header" style={profileStyles.sectionTitle}>이용 및 결제</Copy>
+        <MenuRow variant="list" title="모두타 페이" icon="wallet" detail={card ? cardLabel(card) : '결제 카드 관리'} onPress={() => open('pay')} />
+        <MenuRow variant="list" title="이용·결제 내역" icon="clock" onPress={() => open('records')} />
+        <MenuRow variant="list" title="미납 요금" icon="wallet" value={state.member && due > 0 ? won(due) : undefined} onPress={() => open('arrears')} />
+        <MenuRow variant="list" title="마일리지" icon="bolt" value={state.member ? state.balance.toLocaleString('ko-KR') + 'P' : undefined} onPress={() => open('mileage')} />
+      </View>
+      <View style={profileStyles.section}>
+        <Copy accessibilityRole="header" style={profileStyles.sectionTitle}>지원 및 설정</Copy>
+        <MenuRow variant="list" title="신고하기" icon="help" onPress={() => open('report')} />
+        <MenuRow variant="list" title="계정 설정" icon="user" onPress={() => open('account')} />
+      </View>
     </Page>
   );
 }
+
+const profileStyles = StyleSheet.create({
+  identity: { gap: 4, paddingBottom: 8 },
+  signIn: { gap: 12, paddingBottom: 8 },
+  section: { paddingTop: 4 },
+  sectionTitle: { ...type.label, color: color.muted, paddingBottom: 3 },
+});
 
 export function DemoLogin({ onComplete }: { onComplete?: () => void }) {
   const { change } = useCitizen();

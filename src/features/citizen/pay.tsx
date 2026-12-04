@@ -51,25 +51,27 @@ function CardChoice({ card, selected, onPress }: { card: PayCard; selected: bool
   );
 }
 
-export function PaymentCardPicker({ title, card, onSelect, onAdd, description }: {
-  title: string; card?: PayCard; onSelect: (id: string) => void; onAdd: () => void; description?: string;
+export function PaymentCardPicker({ title, card, onSelect, onAdd, description, layout = 'card' }: {
+  title: string; card?: PayCard; onSelect: (id: string) => void; onAdd: () => void; description?: string; layout?: 'card' | 'section';
 }) {
   const { state } = useCitizen();
   const [showCards, setShowCards] = useState(false);
-  return (
-    <Card>
+  const content = (
+    <>
       <TextLine kind="heading">{title}</TextLine>
       {description ? <TextLine kind="muted">{description}</TextLine> : null}
       {card ? <>
-        <MenuRow title={cardLabel(card)} detail={showCards ? '카드 선택 닫기' : '카드 변경'} icon="wallet" onPress={() => setShowCards(!showCards)} />
+        <MenuRow variant={layout === 'section' ? 'list' : 'card'}
+          title={cardLabel(card)} detail={showCards ? '카드 선택 닫기' : '카드 변경'} icon="wallet" onPress={() => setShowCards(!showCards)} />
         {showCards ? <>
           {state.cards.map((option) => <CardChoice key={option.id} card={option} selected={option.id === card.id}
             onPress={() => { onSelect(option.id); setShowCards(false); }} />)}
           <Button title="새 카드 등록" secondary onPress={onAdd} />
         </> : null}
       </> : <Button title="카드 등록" secondary onPress={onAdd} />}
-    </Card>
+    </>
   );
+  return layout === 'section' ? <View style={styles.pickerSection}>{content}</View> : <Card>{content}</Card>;
 }
 
 export function Wallet() {
@@ -167,6 +169,7 @@ export function CardRegistration({ id, bike, origin = 'pay' }: { id?: string; bi
 }
 
 const styles = StyleSheet.create({
+  pickerSection: { gap: 8 },
   hero: { backgroundColor: color.accent, padding: 20, borderRadius: 22, gap: 8 },
   heroIcon: { width: 48, height: 48, borderRadius: 15, backgroundColor: '#FFFFFF24', alignItems: 'center', justifyContent: 'center' },
   heroText: { ...type.heading, color: color.white },
