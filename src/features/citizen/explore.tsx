@@ -11,7 +11,7 @@ import { readMapLocation, type LocationIssue } from './map-location';
 import { MapTiles } from './map-tiles';
 import { MapPinMotion, StationPeek, useReducedMotion } from './map-motion';
 import { mileageOffers, useStationFeed, type LiveStation, type MileageOffer } from './station-feed';
-import { open, useCitizen, type Screen } from './session';
+import { arrearsTotal, open, useCitizen, type Screen } from './session';
 import { Button, Card, color, Copy, Empty, Field, Icon, InfoRow, MenuRow, Page, TextLine, type IconName } from './ui';
 
 import { type } from './typography';
@@ -50,7 +50,7 @@ export function MapHome() {
     ? { label: '이용 중인 자전거 보기', icon: 'clock', screen: 'ride' }
     : state.unlock && state.member
       ? { label: '잠금 해제 상태 보기', icon: 'lock', screen: 'unlock' }
-      : { label: '자전거 QR 대여', icon: 'scan', screen: 'scan' };
+      : { label: '자전거 QR 대여', icon: 'scan', screen: arrearsTotal(state) > 0 ? 'arrears' : 'scan' };
 
   async function recenterOnLocation() {
     if (locationRequest.current) return;

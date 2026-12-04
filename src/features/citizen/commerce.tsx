@@ -218,8 +218,8 @@ export function PaymentResult({ id, bike }: { id?: string; bike?: string }) {
   const refunded = payment.status === 'refunded';
   const product = productFor(payment.productId);
   const service = cityServiceFor(paymentTenant(payment));
-  const returnBike = paid && fulfilled && (product?.tenant === bikeTenant
-    || (payment.kind === 'arrears' && arrearsTotal(state) === 0)) ? bike : undefined;
+  const arrearsCleared = paid && fulfilled && payment.kind === 'arrears' && arrearsTotal(state) === 0;
+  const returnBike = paid && fulfilled && (product?.tenant === bikeTenant || arrearsCleared) ? bike : undefined;
   const processing = payment.status === 'approving' || (paid && !fulfilled);
   return (
     <Page title={paymentTitles[payment.status]} subtitle="모두타 페이 · 체험 결제">
@@ -239,6 +239,7 @@ export function PaymentResult({ id, bike }: { id?: string; bike?: string }) {
         <Button title="상태 다시 확인" secondary onPress={() => change((value) => settle(value, Date.now()))} />
       </> : returnBike ? <Button title="대여 확인으로 돌아가기" icon="bike" onPress={() => resumeRental(returnBike)} />
         : (paid || refunded) && payment.kind === 'pass' ? <Button title="내 이용권 보기" onPress={() => open('passes-owned')} />
+        : arrearsCleared ? <Button title="자전거 QR 대여" icon="scan" onPress={() => router.replace({ pathname: '/citizen/[screen]', params: { screen: 'scan' } })} />
         : payment.kind === 'arrears' ? <Button title="미납 요금 보기" onPress={() => open('arrears', undefined, bike)} />
         : payment.kind === 'overage' && payment.rideId ? <Button title="반납 결과 보기" onPress={() => open('result', payment.rideId)} />
         : product ? <Button title="상품으로 돌아가기" onPress={() => router.dismissTo({ pathname: '/citizen/[screen]', params: { screen: 'product', id: product.id, bike } })} />

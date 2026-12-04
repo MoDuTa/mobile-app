@@ -1,4 +1,4 @@
-import { Stack, router, useLocalSearchParams } from 'expo-router';
+import { Redirect, Stack, router, useLocalSearchParams } from 'expo-router';
 import { Account, DemoLogin, Mileage, Records } from '@/features/citizen/account';
 import { Arrears, Catalog, Checkout, OwnedPasses, PaymentResult, ProductPage } from '@/features/citizen/commerce';
 import { Policy, Search, StationDetail } from '@/features/citizen/explore';
@@ -7,7 +7,7 @@ import { CardRegistration, Wallet, type CardOrigin } from '@/features/citizen/pa
 import { Rental, Result, ReturnGuide, RideScreen, Scan, UnlockScreen } from '@/features/citizen/rental';
 import { productFor } from '@/features/citizen/city-passes';
 import { bikeTenant, isDemoBike } from '@/features/citizen/data';
-import { useCitizen, type Screen } from '@/features/citizen/session';
+import { arrearsTotal, useCitizen, type Screen } from '@/features/citizen/session';
 import { HomeButton, Page, TextLine } from '@/features/citizen/ui';
 
 const routes: Record<Screen, { title: string; component: React.ComponentType<{ id?: string; bike?: string; origin?: CardOrigin; resumePurchase?: boolean }>; public?: boolean }> = {
@@ -58,6 +58,9 @@ export default function CitizenRoute() {
   const session = useCitizen();
   const route = Object.prototype.hasOwnProperty.call(routes, screen) ? routes[screen as Screen] : undefined;
   if (!route) return <Page title="화면을 찾을 수 없어요"><HomeButton /></Page>;
+  if (session.ready && screen === 'scan' && arrearsTotal(session.state) > 0) {
+    return <Redirect href={{ pathname: '/citizen/[screen]', params: { screen: 'arrears' } }} />;
+  }
   const Component = route.component;
   const showingRide = session.state.ride && (screen === 'rental' || (screen === 'unlock' && !session.state.unlock));
   const showingResult = screen === 'return-guide' && !session.state.ride;
