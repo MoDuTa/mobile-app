@@ -101,7 +101,7 @@ export function InfoRow({ label, value }: { label: string; value: string }) {
   return <View style={[styles.infoRow, stacked && styles.infoStack]}><Copy style={styles.infoLabel}>{label}</Copy><Copy style={[styles.infoValue, stacked && styles.infoStackValue]}>{value}</Copy></View>;
 }
 
-export function MenuRow({ title, detail, value, icon, onPress, variant = 'card' }: {
+export function MenuRow({ title, detail, value, icon, onPress, variant = 'list' }: {
   title: string;
   detail?: string;
   value?: string;
@@ -137,7 +137,7 @@ export const won = (value: number) => value.toLocaleString('ko-KR') + '원';
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: color.bg },
-  content: { width: '100%', maxWidth: 620, alignSelf: 'center', padding: 20, paddingBottom: 32, gap: 16 },
+  content: { width: '100%', maxWidth: 620, alignSelf: 'center', padding: 20, paddingBottom: 28, gap: 14 },
   intro: { gap: 5, marginBottom: 4 },
   footer: { width: '100%', maxWidth: 620, alignSelf: 'center', padding: 16, gap: 9, borderTopWidth: 1, borderColor: color.line, backgroundColor: color.bg },
   text: { color: color.ink },
@@ -147,16 +147,16 @@ const styles = StyleSheet.create({
   muted: { ...type.caption, color: color.muted },
   amount: { ...type.amount },
   danger: { ...type.label, color: color.danger },
-  button: { minHeight: 53, paddingHorizontal: 18, paddingVertical: 13, borderRadius: 15, backgroundColor: color.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 },
+  button: { minHeight: 53, paddingHorizontal: 18, paddingVertical: 13, borderRadius: 12, backgroundColor: color.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 },
   buttonLabel: { ...type.action, textAlign: 'center', flexShrink: 1, minWidth: 0 },
   secondary: { backgroundColor: color.white, borderWidth: 1, borderColor: color.line },
   disabled: { opacity: 0.48 },
-  card: { padding: 17, gap: 9, borderRadius: 20, borderWidth: 1, borderColor: color.line, backgroundColor: color.white },
+  card: { paddingVertical: 12, gap: 9, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.line },
   fieldGroup: { gap: 6 },
   fieldLabel: { ...type.label, color: color.ink },
   field: { minHeight: 51, borderWidth: 1, borderColor: color.line, borderRadius: 13, backgroundColor: color.white, paddingHorizontal: 14, paddingVertical: 11, ...type.body, color: color.ink },
   multiline: { minHeight: 104, textAlignVertical: 'top' },
-  chip: { alignSelf: 'flex-start', maxWidth: '100%', borderRadius: 16, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: color.soft },
+  chip: { alignSelf: 'flex-start', maxWidth: '100%', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4, backgroundColor: color.soft },
   chipText: { ...type.label, color: color.accent, fontSize: 12, lineHeight: 18 },
   infoRow: { flexDirection: 'row', alignItems: 'baseline', gap: 10, justifyContent: 'space-between', paddingVertical: 5 },
   infoLabel: { ...type.caption, color: color.muted, fontSize: 14, lineHeight: 21, flexShrink: 1 },

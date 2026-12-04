@@ -73,6 +73,7 @@ export function Rental({ id }: { id?: string }) {
   const [cardId, selectCard] = useState<string>();
   const card = selectedCard(state, cardId);
   const due = arrearsTotal(state);
+  const [showSimulation, setShowSimulation] = useState(false);
   const [outcome, setOutcome] = useState<'success' | 'failure' | 'timeout'>('success');
   const available = state.passes.filter((pass) => usableForBike(pass));
   const pass = available.find((item) => item.id === passId) ?? available[0];
@@ -93,11 +94,14 @@ export function Rental({ id }: { id?: string }) {
         <Card>
           <TextLine kind="heading">사용할 이용권</TextLine>
           {available.map((item) => <Button key={item.id} title={(item.id === pass.id ? '✓ ' : '') + (passProduct(item)?.name ?? '이용권')} secondary onPress={() => selectPass(item.id)} />)}
-          <TextLine kind="muted">체험용 잠금 해제 응답</TextLine>
-          <View style={styles.segment}>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: showSimulation }}
+            style={styles.simulationToggle} onPress={() => setShowSimulation((visible) => !visible)}>
+            <TextLine kind="muted">{outcome === 'success' ? '체험 설정' : outcome === 'failure' ? '체험 설정 · 실패 선택됨' : '체험 설정 · 시간 초과 선택됨'}</TextLine>
+          </Pressable>
+          {showSimulation ? <View style={styles.segment}>
             {(['success', 'failure', 'timeout'] as const).map((mode, index) => <Pressable accessibilityRole="button" accessibilityState={{ selected: mode === outcome }} key={mode} onPress={() => setOutcome(mode)}
               style={[styles.segmentItem, mode === outcome && styles.segmentActive]}><Copy style={styles.segmentText}>{['성공', '실패', '시간 초과'][index]}</Copy></Pressable>)}
-          </View>
+          </View> : null}
         </Card>}
       {!due && pass ? <PaymentCardPicker title="초과 요금 결제 카드" card={card} onSelect={selectCard}
         onAdd={() => openCardRegistration('rental', id)}
@@ -268,6 +272,7 @@ export function Result({ id }: { id?: string }) {
 const styles = StyleSheet.create({
   scanner: { height: 256, borderRadius: 22, overflow: 'hidden', backgroundColor: '#122E28', justifyContent: 'center', alignItems: 'center' },
   scannerFrame: { width: 155, height: 155, borderWidth: 2, borderColor: '#BDE2C9', borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
+  simulationToggle: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
   segment: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   segmentItem: { minHeight: 46, borderRadius: 12, borderWidth: 1, borderColor: color.line, paddingHorizontal: 11, alignItems: 'center', justifyContent: 'center' },
   segmentActive: { backgroundColor: color.soft, borderColor: color.accent },

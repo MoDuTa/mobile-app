@@ -28,7 +28,7 @@ export function PassesHome() {
   const demo = matches.find((service) => service.id === bikeTenant);
 
   return (
-    <Page title="이용권" subtitle="도시별 자전거 서비스와 이용 요금을 비교해 보세요." tab>
+    <Page title="이용권" tab>
       <MenuRow title="내 이용권" icon="wallet" onPress={() => open('passes-owned')} />
       <Field label="도시 또는 서비스 검색" placeholder="예: 서울, 따릉이, 누비자" value={query}
         onChangeText={setQuery} returnKeyType="search" autoCorrect={false} />
@@ -396,13 +396,13 @@ const styles = StyleSheet.create({
   checkoutTotalLabel: { ...type.label, color: color.muted },
   checkoutTotalValue: { ...type.amount, fontSize: 26, lineHeight: 34, flexShrink: 1, color: color.ink },
   filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  filter: { minHeight: 44, maxWidth: '100%', borderWidth: 1, borderColor: color.line, borderRadius: 22, backgroundColor: color.white, justifyContent: 'center', paddingVertical: 7, paddingHorizontal: 12 },
+  filter: { minHeight: 44, maxWidth: '100%', borderWidth: 1, borderColor: color.line, borderRadius: 10, backgroundColor: color.white, justifyContent: 'center', paddingVertical: 7, paddingHorizontal: 12 },
   ownedFilter: { minWidth: 44, paddingHorizontal: 9 },
   filterActive: { backgroundColor: color.soft, borderColor: color.accent },
   filterText: { ...type.label, color: color.muted, textAlign: 'center' },
   filterTextActive: { color: color.accent },
   sourceLink: { ...type.action, color: color.accent, textAlign: 'center', textDecorationLine: 'underline', padding: 12 },
-  hero: { backgroundColor: color.accent, borderRadius: 22, padding: 19, gap: 14, flexDirection: 'row', alignItems: 'center' },
+  hero: { backgroundColor: color.accent, borderRadius: 12, padding: 19, gap: 14, flexDirection: 'row', alignItems: 'center' },
   heroIcon: { width: 50, height: 50, borderRadius: 16, backgroundColor: '#FFFFFF22', alignItems: 'center', justifyContent: 'center' },
   heroContent: { flex: 1, minWidth: 0, gap: 5 },
   heroTitle: { ...type.heading, color: 'white' },

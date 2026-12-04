@@ -24,7 +24,7 @@ export function ProfileHome() {
           <Button title="체험 계정 로그인" onPress={() => open('login')} />
         </View>
       )}
-      {state.ride ? <MenuRow title="이용 중인 자전거" icon="bike" onPress={() => open('ride')} /> : null}
+      {state.ride ? <MenuRow variant="card" title="이용 중인 자전거" icon="bike" onPress={() => open('ride')} /> : null}
       <View style={profileStyles.section}>
         <Copy accessibilityRole="header" style={profileStyles.sectionTitle}>이용 및 결제</Copy>
         <MenuRow variant="list" title="모두타 페이" icon="wallet" detail={card ? cardLabel(card) : '결제 카드 관리'} onPress={() => open('pay')} />

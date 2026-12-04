@@ -44,7 +44,7 @@ export function MapHome() {
   const countdown = refresh.status === 'ready'
     ? Math.floor(refresh.remainingSeconds / 60).toString().padStart(2, '0') + ':' + (refresh.remainingSeconds % 60).toString().padStart(2, '0')
     : undefined;
-  const refreshLabel = countdown ? '마일리지 갱신까지'
+  const refreshLabel = countdown ? '마일리지 갱신'
     : refresh.status === 'refreshing' ? '마일리지 갱신 중' : '마일리지 갱신 시각 확인 중';
   const action: { label: string; icon: IconName; screen: Screen } = state.ride
     ? { label: '이용 중인 자전거 보기', icon: 'clock', screen: 'ride' }
@@ -309,7 +309,7 @@ const styles = StyleSheet.create({
   mapSurface: { overflow: 'hidden', ...Platform.select({ web: { touchAction: 'none' } as ViewStyle }) },
   searchOverlay: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 3 },
   searchControls: { width: '100%', maxWidth: 620, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 12, gap: 5, alignItems: 'flex-start' },
-  search: { width: '100%', minHeight: 54, paddingHorizontal: 15, backgroundColor: color.white, borderWidth: 1, borderColor: color.line, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 10, boxShadow: '0 3px 14px rgba(18,46,40,.12)' },
+  search: { width: '100%', minHeight: 54, paddingHorizontal: 15, backgroundColor: color.white, borderWidth: 1, borderColor: color.line, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 10, boxShadow: '0 2px 8px rgba(18,46,40,.10)' },
   searchText: { ...type.body, flex: 1, minWidth: 0, color: color.muted },
   refreshTimer: { alignSelf: 'flex-end', maxWidth: '100%', flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5, backgroundColor: '#FFFFFFF5', borderWidth: 1, borderColor: color.line, borderRadius: 12, paddingHorizontal: 7, paddingVertical: 2 },
   refreshLabel: { ...type.caption, fontSize: 11, lineHeight: 16, color: color.muted, flexShrink: 1 },
@@ -327,7 +327,7 @@ const styles = StyleSheet.create({
   markerTextSelected: { color: color.white },
   bottomOverlay: { position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 2, justifyContent: 'flex-end' },
   bottomControls: { width: '100%', maxWidth: 620, maxHeight: '100%', alignSelf: 'center', paddingHorizontal: 16, paddingBottom: 10 },
-  summary: { flex: 1, minHeight: 0, backgroundColor: color.white, borderWidth: 1, borderColor: color.line, borderRadius: 23, elevation: 4,
+  summary: { flex: 1, minHeight: 0, backgroundColor: color.white, borderWidth: 1, borderColor: color.line, borderRadius: 16, elevation: 3,
     boxShadow: '0 3px 11px rgba(18,46,40,.14)' },
   summaryScroll: { flex: 1, borderRadius: 22 },
   summaryContent: { paddingTop: 13, paddingHorizontal: 15, paddingBottom: 14, gap: 8 },

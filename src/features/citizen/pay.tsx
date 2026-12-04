@@ -61,7 +61,7 @@ export function PaymentCardPicker({ title, card, onSelect, onAdd, description, l
       <TextLine kind="heading">{title}</TextLine>
       {description ? <TextLine kind="muted">{description}</TextLine> : null}
       {card ? <>
-        <MenuRow variant={layout === 'section' ? 'list' : 'card'}
+        <MenuRow variant="list"
           title={cardLabel(card)} detail={showCards ? '카드 선택 닫기' : '카드 변경'} icon="wallet" onPress={() => setShowCards(!showCards)} />
         {showCards ? <>
           {state.cards.map((option) => <CardChoice key={option.id} card={option} selected={option.id === card.id}
@@ -84,7 +84,7 @@ export function Wallet() {
   const locked = !!deleting && cardInUse(state, deleting.id);
 
   return (
-    <Page title="모두타 페이" subtitle="이용권과 초과 요금을 결제할 카드를 관리해요."
+    <Page title="모두타 페이"
       footer={<Button icon="wallet" title="카드 등록" onPress={() => openCardRegistration('pay')} />}>
       <View style={styles.hero}>
         <View style={styles.heroIcon}><Icon name="wallet" size={28} tint={color.white} /></View>
@@ -170,7 +170,7 @@ export function CardRegistration({ id, bike, origin = 'pay' }: { id?: string; bi
 
 const styles = StyleSheet.create({
   pickerSection: { gap: 8 },
-  hero: { backgroundColor: color.accent, padding: 20, borderRadius: 22, gap: 8 },
+  hero: { backgroundColor: color.accent, padding: 20, borderRadius: 12, gap: 8 },
   heroIcon: { width: 48, height: 48, borderRadius: 15, backgroundColor: '#FFFFFF24', alignItems: 'center', justifyContent: 'center' },
   heroText: { ...type.heading, color: color.white },
   heroDetail: { ...type.caption, color: '#E2F2E9' },
