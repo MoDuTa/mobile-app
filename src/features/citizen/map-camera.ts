@@ -38,13 +38,22 @@ function worldSize(zoom: number) {
   return tileSize * 2 ** zoom;
 }
 
-function bound(camera: Camera): Camera {
+function boundPan(camera: Camera, start: Point, regionCenter: Point): Camera {
   'worklet';
+  const shiftX = regionCenter.x - defaultCamera.x;
+  const shiftY = regionCenter.y - defaultCamera.y;
   return {
-    zoom: clamp(camera.zoom, minZoom, maxZoom),
-    x: clamp(camera.x, northwest.x, southeast.x),
-    y: clamp(camera.y, northwest.y, southeast.y),
+    ...camera,
+    x: clamp(camera.x, Math.min(northwest.x + shiftX, start.x), Math.max(southeast.x + shiftX, start.x)),
+    y: clamp(camera.y, Math.min(northwest.y + shiftY, start.y), Math.max(southeast.y + shiftY, start.y)),
   };
+}
+
+function zoomAt(camera: Camera, offset: Point, nextZoom: number): Camera {
+  'worklet';
+  const zoom = clamp(nextZoom, minZoom, maxZoom);
+  const change = 1 / worldSize(camera.zoom) - 1 / worldSize(zoom);
+  return { zoom, x: camera.x + offset.x * change, y: camera.y + offset.y * change };
 }
 
 function tileLevel(zoom: number, pixelRatio: number) {
@@ -111,10 +120,12 @@ export function useMapCamera(reducedMotion: boolean) {
   }));
   const viewportOnUI = useSharedValue(initialViewport);
   const live = useSharedValue<Camera>(defaultCamera);
+  const regionCenter = useSharedValue<Point>(defaultCamera);
   const lastSnapshot = useSharedValue(frame.snapshot);
   const panActive = useSharedValue(false);
   const panStart = useSharedValue<{ camera: Camera; x: number; y: number } | null>(null);
-  const pinchStart = useSharedValue<{ camera: Camera; x: number; y: number; scale: number } | null>(null);
+  const pinchFocal = useSharedValue<Point | null>(null);
+  const pinchStart = useSharedValue<{ camera: Camera; offset: Point; scale: number } | null>(null);
   const target = useSharedValue<Camera | null>(null);
 
   const commit = useCallback((next: Snapshot) => {
@@ -176,11 +187,11 @@ export function useMapCamera(reducedMotion: boolean) {
         return;
       }
       const size = worldSize(start.camera.zoom);
-      live.set(bound({
+      live.set(boundPan({
         zoom: start.camera.zoom,
         x: start.camera.x - (event.translationX - start.x) / size,
         y: start.camera.y - (event.translationY - start.y) / size,
-      }));
+      }, start.camera, regionCenter.get()));
     },
     onFinalize: () => {
       'worklet';
@@ -189,43 +200,71 @@ export function useMapCamera(reducedMotion: boolean) {
     },
   });
 
+  const resetPinch = () => {
+    'worklet';
+    pinchFocal.set(null);
+    pinchStart.set(null);
+  };
   const pinch = usePinchGesture({
-    onActivate: (event) => {
+    onTouchesDown: ({ allTouches }) => {
       'worklet';
-      const { width, height } = viewportOnUI.get();
+      resetPinch();
+      if (allTouches.length !== 2) return;
+      const [first, second] = allTouches;
+      pinchFocal.set({ x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 });
+    },
+    onTouchesUp: resetPinch,
+    onTouchesCancel: resetPinch,
+    onActivate: () => {
+      'worklet';
       cancelAnimation(live);
       target.set(null);
       panStart.set(null);
-      pinchStart.set({ camera: live.get(), x: event.focalX - width / 2, y: event.focalY - height / 2, scale: event.scale || 1 });
     },
     onUpdate: (event) => {
       'worklet';
+      if (event.numberOfPointers !== 2) {
+        resetPinch();
+        return;
+      }
+      if (!Number.isFinite(event.scale) || event.scale <= 0) return;
       const start = pinchStart.get();
-      if (!start || event.scale <= 0) return;
-      const { width, height } = viewportOnUI.get();
-      const zoom = clamp(start.camera.zoom + Math.log2(event.scale / start.scale), minZoom, maxZoom);
-      const originalSize = worldSize(start.camera.zoom);
-      const size = worldSize(zoom);
-      live.set(bound({
-        zoom,
-        x: start.camera.x + start.x / originalSize - (event.focalX - width / 2) / size,
-        y: start.camera.y + start.y / originalSize - (event.focalY - height / 2) / size,
-      }));
+      if (!start) {
+        const { width, height } = viewportOnUI.get();
+        const { x, y } = pinchFocal.get() ?? { x: event.focalX, y: event.focalY };
+        if (!width || !height || !Number.isFinite(x) || !Number.isFinite(y)) return;
+        // Use the original two-touch midpoint. The activation event may still report an older focal point.
+        pinchStart.set({ camera: live.get(), offset: { x: x - width / 2, y: y - height / 2 }, scale: event.scale });
+        return;
+      }
+      const requestedZoom = start.camera.zoom + Math.log2(event.scale / start.scale);
+      const next = zoomAt(start.camera, start.offset, requestedZoom);
+      live.set(next);
+      if (next.zoom !== requestedZoom) {
+        pinchStart.set({ ...start, camera: next, scale: event.scale });
+      }
     },
-    onFinalize: () => {
-      'worklet';
-      pinchStart.set(null);
-    },
+    onFinalize: resetPinch,
   });
   const gesture = useSimultaneousGestures(pan, pinch);
 
-  const moveTo = (zoomStep: number, center?: Point) => {
-    scheduleOnUI((step: number, point: Point | undefined, reduce: boolean) => {
+  const moveTo = (zoomStep: number, center?: Point, recenterRegion = false) => {
+    scheduleOnUI((step: number, point: Point | undefined, reduce: boolean, recenter: boolean) => {
       'worklet';
-      const from = target.get() ?? live.get();
-      const next = bound({ ...(point ?? from), zoom: from.zoom + step });
+      const current = live.get();
+      const pending = target.get();
+      const sameCenter = pending?.x === current.x && pending?.y === current.y;
+      const fromZoom = point || sameCenter ? pending?.zoom ?? current.zoom : current.zoom;
+      const next = { ...(point ?? current), zoom: clamp(fromZoom + step, minZoom, maxZoom) };
+      let jump = false;
+      if (recenter && point) {
+        regionCenter.set(point);
+        const offset = screenOffset(point, current);
+        const { width, height } = viewportOnUI.get();
+        jump = Math.abs(offset.x) > width || Math.abs(offset.y) > height;
+      }
       cancelAnimation(live);
-      if (reduce) {
+      if (reduce || jump) {
         target.set(null);
         live.set(next);
         return;
@@ -234,7 +273,7 @@ export function useMapCamera(reducedMotion: boolean) {
       live.set(withTiming(next, { duration: 220, easing: Easing.out(Easing.cubic) }, (finished) => {
         if (finished) target.set(null);
       }));
-    }, zoomStep, center, reducedMotion);
+    }, zoomStep, center, reducedMotion, recenterRegion);
   };
 
   const tiles = useMemo(() => visibleTiles(frame.snapshot, viewport, frame.snapshot.level), [frame.snapshot, viewport]);
@@ -251,7 +290,7 @@ export function useMapCamera(reducedMotion: boolean) {
       setViewport((old) => old.width === width && old.height === height ? old : { width, height });
     },
     changeZoom: (step: number) => moveTo(step * 0.75),
-    center: () => moveTo(0, project(seoulCenter)),
+    center: (coordinate: MapCoordinate) => moveTo(0, project(coordinate), true),
     focus: (coordinate: MapCoordinate) => moveTo(2.5, project(coordinate)),
     canZoomIn: frame.snapshot.zoom < maxZoom,
     canZoomOut: frame.snapshot.zoom > minZoom,

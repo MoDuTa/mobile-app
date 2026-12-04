@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { AccessibilityInfo, Animated, Easing, Platform, StyleSheet } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, Platform, StyleSheet, View } from 'react-native';
 
 export function useReducedMotion() {
   const [reduced, setReduced] = useState(false);
@@ -25,31 +25,26 @@ export function useReducedMotion() {
 }
 
 export function StationPeek({ open, reducedMotion, children }: { open: boolean; reducedMotion: boolean; children?: ReactNode }) {
-  const [height, setHeight] = useState(0);
-  const [revealHeight] = useState(() => new Animated.Value(0));
   const [reveal] = useState(() => new Animated.Value(0));
-  const visible = open && height > 0;
 
   useEffect(() => {
-    const duration = reducedMotion ? 0 : visible ? 230 : 170;
-    const easing = Easing.out(Easing.cubic);
-    const animation = Animated.parallel([
-      Animated.timing(revealHeight, { toValue: visible ? height : 0, duration, easing, useNativeDriver: false }),
-      Animated.timing(reveal, { toValue: visible ? 1 : 0, duration, easing, useNativeDriver: true }),
-    ]);
+    const animation = Animated.timing(reveal, {
+      toValue: open ? 1 : 0,
+      duration: reducedMotion ? 0 : open ? 230 : 170,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
     animation.start();
     return () => animation.stop();
-  }, [height, reducedMotion, reveal, revealHeight, visible]);
+  }, [open, reducedMotion, reveal]);
 
   return (
-    <Animated.View pointerEvents={open ? 'auto' : 'none'} accessibilityElementsHidden={!open}
-      importantForAccessibility={open ? 'auto' : 'no-hide-descendants'} aria-hidden={!open}
-      style={[styles.clip, { height: revealHeight }]}>
-      <Animated.View style={[styles.content, { opacity: reveal, transform: [{ translateY: reveal.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) }] }]}
-        onLayout={(event) => setHeight(Math.ceil(event.nativeEvent.layout.height))}>
+    <View pointerEvents={open ? 'box-none' : 'none'} accessibilityElementsHidden={!open}
+      importantForAccessibility={open ? 'auto' : 'no-hide-descendants'} aria-hidden={!open} style={styles.clip}>
+      <Animated.View style={[styles.content, { opacity: reveal, transform: [{ translateY: reveal.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) }] }]}>
         {children}
       </Animated.View>
-    </Animated.View>
+    </View>
   );
 }
 
@@ -71,6 +66,6 @@ export function MapPinMotion({ selected, reducedMotion, children }: { selected: 
 }
 
 const styles = StyleSheet.create({
-  clip: { overflow: 'hidden', marginHorizontal: -8 },
-  content: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 8, paddingVertical: 8 },
+  clip: { height: 176, minHeight: 0, flexShrink: 1, overflow: 'hidden', marginHorizontal: -8 },
+  content: { flex: 1, minHeight: 0, paddingHorizontal: 8, paddingVertical: 8 },
 });

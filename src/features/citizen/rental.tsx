@@ -7,6 +7,7 @@ import { useStationFeed } from './station-feed';
 import { type } from './typography';
 import { openCardRegistration, PaymentCardPicker } from './pay';
 import { cardLabel, demoOveragePolicy, overageFee } from './pay-model';
+import { formatRideTime, rideTiming } from './ride-time';
 import { arrearsTotal, finishRide, open, passProduct, requestRental, selectedCard, tripFeeStatus, tripPayment, usableForBike, useCitizen, useClock } from './session';
 import { Button, Card, Chip, color, Copy, Empty, Field, HomeButton, Icon, InfoRow, MenuRow, Page, TextLine, won } from './ui';
 
@@ -138,26 +139,32 @@ export function UnlockScreen() {
   );
 }
 
-const formatTime = (seconds: number) => Math.floor(seconds / 60).toString().padStart(2, '0') + ':' + (seconds % 60).toString().padStart(2, '0');
-
 export function RideScreen() {
   const { state, change } = useCitizen();
   const now = useClock();
   const ride = state.ride;
   if (!ride) return <Page title="진행 중인 이용이 없어요"><HomeButton /></Page>;
-  const elapsed = Math.max(0, Math.floor((now - ride.started) / 1000));
-  const remaining = ride.minutes * 60 - elapsed;
+  const { elapsedMs, overdue, timeSeconds } = rideTiming(ride, now);
+  const warningText = overdue && styles.heroWarningText;
   return (
     <Page title="이용 중" subtitle={'자전거 ' + ride.bike + ' · 한빛시'}>
-      <View style={styles.rideHero}>
-        <View style={styles.heroIcon}><Icon name="clock" tint="white" size={28} /></View>
-        <Copy style={styles.heroLabel}>{ride.temp ? '임시잠금 중 · 이용 시간 계속' : remaining < 0 ? '연체 시간' : '남은 이용 시간'}</Copy>
-        <Copy style={styles.heroTime}>{formatTime(Math.abs(remaining))}</Copy>
-        <Copy style={styles.heroLabel}>이용 경과 {Math.floor(elapsed / 60)}분</Copy>
+      <View style={[styles.rideHero, overdue && styles.rideHeroOverdue]}>
+        <View aria-hidden style={[styles.heroIcon, overdue && styles.heroIconOverdue]}>
+          {overdue ? <Copy style={styles.heroWarningMark}>!</Copy> : <Icon name="clock" tint="white" size={28} />}
+        </View>
+        <Copy accessibilityLiveRegion="polite" style={[styles.heroLabel, warningText]}>
+          {overdue ? '연체 시간' : '남은 이용 시간'}
+        </Copy>
+        <Copy style={[styles.heroTime, warningText]}>{formatRideTime(timeSeconds)}</Copy>
+        <Copy style={[styles.heroLabel, warningText]}>이용 경과 {Math.floor(elapsedMs / 60_000)}분</Copy>
+        {ride.temp ? <Copy style={[styles.heroNote, warningText]}>임시잠금 중에도 이용 시간이 계속돼요.</Copy> : null}
+        {overdue ? <Copy style={[styles.heroNote, warningText]}>
+          {ride.temp ? '임시잠금을 해제하고 반납해 주세요.' : '가까운 등록 대여소에 반납해 주세요.'}
+        </Copy> : null}
       </View>
       <Card>
         <InfoRow label="이용 시작" value={new Date(ride.started).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} />
-        <InfoRow label="예상 초과 요금" value={won(overageFee(ride.minutes, now - ride.started, ride.policy))} />
+        <InfoRow label="예상 초과 요금" value={won(overageFee(ride.minutes, elapsedMs, ride.policy))} />
         {ride.billing ? <InfoRow label="초과 요금 결제 카드" value={cardLabel(ride.billing.card)} /> : null}
         <TextLine kind="muted">같은 서비스의 등록 대여소라면 언제든 반납할 수 있어요.</TextLine>
       </Card>
@@ -265,8 +272,13 @@ const styles = StyleSheet.create({
   segmentItem: { minHeight: 46, borderRadius: 12, borderWidth: 1, borderColor: color.line, paddingHorizontal: 11, alignItems: 'center', justifyContent: 'center' },
   segmentActive: { backgroundColor: color.soft, borderColor: color.accent },
   segmentText: { ...type.label, color: color.ink, flexShrink: 1 },
-  rideHero: { backgroundColor: color.accent, borderRadius: 24, padding: 24, alignItems: 'center', gap: 9 },
+  rideHero: { backgroundColor: color.accent, borderRadius: 24, borderWidth: 1, borderColor: 'transparent', padding: 24, alignItems: 'center', gap: 9 },
+  rideHeroOverdue: { backgroundColor: color.dangerBg, borderColor: '#E9B8BE' },
   heroIcon: { backgroundColor: '#FFFFFF25', borderRadius: 16, width: 49, height: 49, alignItems: 'center', justifyContent: 'center' },
+  heroIconOverdue: { backgroundColor: '#F5D2D7' },
+  heroWarningMark: { ...type.heading, color: color.danger, fontSize: 27, lineHeight: 32 },
   heroTime: { ...type.amount, color: 'white', fontSize: 51, lineHeight: 62, textAlign: 'center' },
   heroLabel: { ...type.label, color: '#E2F2E9', textAlign: 'center' },
+  heroNote: { ...type.caption, color: '#E2F2E9', textAlign: 'center' },
+  heroWarningText: { color: color.danger },
 });

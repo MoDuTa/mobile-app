@@ -249,78 +249,69 @@ export function PaymentResult({ id, bike }: { id?: string; bike?: string }) {
 
 type OwnedPassStatus = ReturnType<typeof ownedPassStatus>;
 
-const ownedPassStatuses: readonly { id: OwnedPassStatus; title: string; empty: string }[] = [
-  { id: 'available', title: '사용 가능', empty: '첫 이용 전인 이용권이 여기에 표시돼요.' },
-  { id: 'in-use', title: '사용 중', empty: '첫 대여를 시작한 뒤 유효 기간이 남은 이용권이 여기에 표시돼요.' },
-  { id: 'refunded', title: '환불 완료', empty: '환불을 완료한 이용권이 여기에 표시돼요.' },
-  { id: 'expired', title: '만료', empty: '유효 기간이 지난 이용권이 여기에 표시돼요.' },
-];
-const ownedPassFilters = [{ id: 'all', title: '전체' } as const, ...ownedPassStatuses];
+const ownedPassStatuses: Record<OwnedPassStatus, { title: string; empty: string }> = {
+  available: { title: '사용 가능', empty: '구매한 이용권 중 첫 이용 전인 이용권이 여기에 표시돼요.' },
+  'in-use': { title: '사용 중', empty: '첫 대여를 시작한 뒤 유효 기간이 남은 이용권이 여기에 표시돼요.' },
+  refunded: { title: '환불 완료', empty: '환불을 완료한 이용권이 여기에 표시돼요.' },
+  expired: { title: '만료', empty: '유효 기간이 지난 이용권이 여기에 표시돼요.' },
+};
+const ownedPassFilters = Object.keys(ownedPassStatuses) as OwnedPassStatus[];
 
 export function OwnedPasses() {
   const { state, change } = useCitizen();
-  const [filter, setFilter] = useState<OwnedPassStatus | 'all'>('all');
+  const [filter, setFilter] = useState<OwnedPassStatus>('available');
   const [confirm, setConfirm] = useState<string | null>(null);
   const now = useClock();
-  const grouped: Record<OwnedPassStatus, typeof state.passes> = { available: [], 'in-use': [], refunded: [], expired: [] };
-  for (const pass of state.passes) grouped[ownedPassStatus(pass, now)].push(pass);
-
-  const sections = ownedPassStatuses.filter((status) => filter === 'all' ? grouped[status.id].length > 0 : status.id === filter);
+  const passes = state.passes.filter((pass) => ownedPassStatus(pass, now) === filter);
+  const { title, empty } = ownedPassStatuses[filter];
   const paidOrders = new Map(state.payments.filter((payment) => payment.status === 'paid').map((payment) => [payment.id, payment]));
 
   return (
     <Page title="내 이용권">
       <View style={styles.filters}>
-        {ownedPassFilters.map((item) => (
-          <TouchableOpacity key={item.id} accessibilityRole="button" accessibilityState={{ selected: filter === item.id }}
-            activeOpacity={0.75} style={[styles.filter, filter === item.id && styles.filterActive]}
-            onPress={() => { setFilter(item.id); setConfirm(null); }}>
-            <Copy style={[styles.filterText, filter === item.id && styles.filterTextActive]}>{item.title}</Copy>
+        {ownedPassFilters.map((status) => (
+          <TouchableOpacity key={status} accessibilityRole="button" accessibilityState={{ selected: filter === status }} aria-pressed={filter === status}
+            activeOpacity={0.75} style={[styles.filter, styles.ownedFilter, filter === status && styles.filterActive]}
+            onPress={() => { setFilter(status); setConfirm(null); }}>
+            <Copy style={[styles.filterText, filter === status && styles.filterTextActive]}>{ownedPassStatuses[status].title}</Copy>
           </TouchableOpacity>
         ))}
       </View>
-      {filter === 'all' && sections.length === 0 ? (
-        <Empty title="보유한 이용권이 없어요" description="도시별 서비스에서 이용권을 찾아보세요." />
-      ) : null}
-      {sections.map(({ id, title, empty }) => {
-        const passes = grouped[id];
-        if (!passes.length) return <Empty key={id} title="해당하는 이용권이 없어요" description={empty} />;
-        return (
-          <View key={id} style={styles.list}>
-            <TextLine kind="heading">{title + ' ' + passes.length + '장'}</TextLine>
-            {passes.map((pass) => {
-              const product = passProduct(pass);
-              const service = cityServiceFor(product?.tenant);
-              const demo = service?.id === bikeTenant;
-              const period = product?.days ? product.days + '일' : (product ? productUsage(product) : undefined);
-              const payment = paidOrders.get(pass.id);
-              const canRefund = payment && refundable(pass, state, now);
-              const confirming = confirm === pass.id;
-              return (
-                <Card key={pass.id}>
-                  <TextLine kind="heading">{product?.name ?? '이용권'}</TextLine>
-                  {service && !demo ? <Chip tone="plain">체험 발급</Chip> : null}
-                  {service ? <InfoRow label="자전거 서비스" value={service.city + ' · ' + service.name} /> : null}
-                  {demo && id === 'available' ? <InfoRow label="이용 시작" value="첫 대여부터 시작" /> : null}
-                  {period ? <InfoRow label="이용 조건" value={period} /> : null}
-                  {canRefund ? <>
-                    {confirming && payment ? <>
-                      <InfoRow label="카드 결제 취소" value={won(payment.amount - payment.points)} />
-                      <InfoRow label="반환 마일리지" value={payment.points.toLocaleString('ko-KR') + 'P'} />
-                    </> : null}
-                    <Button secondary title={confirming ? '환불 확인' : '환불 요청'} onPress={() => {
-                      if (!confirming) { setConfirm(pass.id); return; }
-                      change((value) => refundPass(value, pass.id));
-                      setConfirm(null);
-                      if (filter !== 'all') setFilter('refunded');
-                    }} />
+      {passes.length ? (
+        <View style={styles.list}>
+          <TextLine kind="heading">{title + ' ' + passes.length + '장'}</TextLine>
+          {passes.map((pass) => {
+            const product = passProduct(pass);
+            const service = cityServiceFor(product?.tenant);
+            const demo = service?.id === bikeTenant;
+            const period = product?.days ? product.days + '일' : (product ? productUsage(product) : undefined);
+            const payment = paidOrders.get(pass.id);
+            const canRefund = payment && refundable(pass, state, now);
+            const confirming = confirm === pass.id;
+            return (
+              <Card key={pass.id}>
+                <TextLine kind="heading">{product?.name ?? '이용권'}</TextLine>
+                {service && !demo ? <Chip tone="plain">체험 발급</Chip> : null}
+                {service ? <InfoRow label="자전거 서비스" value={service.city + ' · ' + service.name} /> : null}
+                {demo && filter === 'available' ? <InfoRow label="이용 시작" value="첫 대여부터 시작" /> : null}
+                {period ? <InfoRow label="이용 조건" value={period} /> : null}
+                {canRefund ? <>
+                  {confirming && payment ? <>
+                    <InfoRow label="카드 결제 취소" value={won(payment.amount - payment.points)} />
+                    <InfoRow label="반환 마일리지" value={payment.points.toLocaleString('ko-KR') + 'P'} />
                   </> : null}
-                </Card>
-              );
-            })}
-          </View>
-        );
-      })}
+                  <Button secondary title={confirming ? '환불 확인' : '환불 요청'} onPress={() => {
+                    if (!confirming) { setConfirm(pass.id); return; }
+                    change((value) => refundPass(value, pass.id));
+                    setConfirm(null);
+                    setFilter('refunded');
+                  }} />
+                </> : null}
+              </Card>
+            );
+          })}
+        </View>
+      ) : <Empty title={filter === 'available' ? '사용 가능한 이용권이 없어요' : '해당하는 이용권이 없어요'} description={empty} />}
       <Button title="이용권 둘러보기" secondary onPress={() => router.dismissTo('/passes')} />
     </Page>
   );
@@ -360,6 +351,7 @@ const styles = StyleSheet.create({
   list: { gap: 8 },
   filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   filter: { minHeight: 44, maxWidth: '100%', borderWidth: 1, borderColor: color.line, borderRadius: 22, backgroundColor: color.white, justifyContent: 'center', paddingVertical: 7, paddingHorizontal: 12 },
+  ownedFilter: { minWidth: 44, paddingHorizontal: 9 },
   filterActive: { backgroundColor: color.soft, borderColor: color.accent },
   filterText: { ...type.label, color: color.muted, textAlign: 'center' },
   filterTextActive: { color: color.accent },

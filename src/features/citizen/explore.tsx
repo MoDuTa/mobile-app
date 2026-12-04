@@ -1,12 +1,13 @@
 import { Link } from 'expo-router';
-import { useState, type ReactNode } from 'react';
-import { Platform, Pressable, StyleSheet, TouchableOpacity, View, type ViewStyle } from 'react-native';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, TouchableOpacity, View, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 import { cityServiceFor } from './city-passes';
 import { stationCount, tenantFor } from './data';
-import { project, seoulCenter, useMapCamera, useMapOffset, type LiveCamera, type MapCoordinate } from './map-camera';
+import { project, useMapCamera, useMapOffset, type LiveCamera, type MapCoordinate } from './map-camera';
+import { readMapLocation, type LocationIssue } from './map-location';
 import { MapTiles } from './map-tiles';
 import { MapPinMotion, StationPeek, useReducedMotion } from './map-motion';
 import { mileageOffers, useStationFeed, type LiveStation, type MileageOffer } from './station-feed';
@@ -20,9 +21,14 @@ export function MapHome() {
   const { stations: mapStations, refresh } = useStationFeed();
   const reducedMotion = useReducedMotion();
   const camera = useMapCamera(reducedMotion);
+  const [searchHeight, setSearchHeight] = useState(0);
   const [selection, setSelection] = useState<{ id: string; open: boolean }>();
   const selectedId = selection?.open ? selection.id : undefined;
-  const [showLocation, setShowLocation] = useState(false);
+  const [location, setLocation] = useState<MapCoordinate>();
+  const [locating, setLocating] = useState(false);
+  const [locationIssue, setLocationIssue] = useState<LocationIssue>();
+  const locationRequest = useRef(false);
+  useEffect(() => () => { locationRequest.current = false; }, []);
   const groups: { left: number; top: number; stations: LiveStation[] }[] = [];
   for (const station of mapStations) {
     const { left, top, visible } = camera.place(station);
@@ -46,6 +52,24 @@ export function MapHome() {
       ? { label: '잠금 해제 상태 보기', icon: 'lock', screen: 'unlock' }
       : { label: '자전거 QR 대여', icon: 'scan', screen: 'scan' };
 
+  async function recenterOnLocation() {
+    if (locationRequest.current) return;
+    locationRequest.current = true;
+    setLocating(true);
+    setLocationIssue(undefined);
+    const result = await readMapLocation();
+    if (!locationRequest.current) return;
+    locationRequest.current = false;
+    setLocating(false);
+    if ('issue' in result) {
+      setLocationIssue(result.issue);
+      return;
+    }
+    setLocation(result.coordinate);
+    closeStation();
+    camera.center(result.coordinate);
+  }
+
   return (
     <GestureHandlerRootView style={styles.page}>
       <GestureDetector gesture={camera.gesture} touchAction="none">
@@ -53,7 +77,7 @@ export function MapHome() {
           <Pressable accessible={false} importantForAccessibility="no" tabIndex={-1}
             style={StyleSheet.absoluteFill} onPress={closeStation} />
           <MapTiles camera={camera.live} level={camera.level} tiles={camera.tiles} previous={camera.previousTiles} onReady={camera.onLayerReady} />
-          {showLocation ? <MapLocation camera={camera.live} /> : null}
+          {location ? <MapLocation camera={camera.live} coordinate={location} stale={!!locationIssue} /> : null}
           {groups.map(({ stations }) => {
             const [station] = stations;
             if (stations.length > 1) return (
@@ -107,7 +131,8 @@ export function MapHome() {
         </View>
       </GestureDetector>
 
-      <SafeAreaView pointerEvents="box-none" style={styles.searchOverlay} edges={['top', 'left', 'right']}>
+      <SafeAreaView pointerEvents="box-none" style={styles.searchOverlay} edges={['top', 'left', 'right']}
+        onLayout={({ nativeEvent: { layout } }) => setSearchHeight(layout.height)}>
         <View pointerEvents="box-none" style={styles.searchControls}>
           <Pressable accessibilityRole="button" onPress={() => open('search')} style={styles.search}>
             <Icon name="search" size={21} tint={color.muted} />
@@ -121,45 +146,50 @@ export function MapHome() {
         </View>
       </SafeAreaView>
 
-      <SafeAreaView pointerEvents="box-none" style={styles.bottomOverlay} edges={['left', 'right']}>
+      <SafeAreaView pointerEvents="box-none" style={[styles.bottomOverlay, { top: searchHeight + 6 }]} edges={['left', 'right']}>
         <View pointerEvents="box-none" style={styles.bottomControls}>
-          <View pointerEvents="box-none" style={styles.mapToolbar}>
-            <View style={styles.zoomControls}>
-              <TouchableOpacity accessibilityRole="button" accessibilityLabel="지도 축소" accessibilityState={{ disabled: !camera.canZoomOut }}
-                disabled={!camera.canZoomOut} activeOpacity={0.75} style={styles.zoomButton} onPress={() => camera.changeZoom(-1)}>
-                <Copy maxFontSizeMultiplier={1.2} style={[styles.zoomGlyph, !camera.canZoomOut && styles.zoomDisabled]}>−</Copy>
-              </TouchableOpacity>
-              <View style={styles.zoomDivider} />
-              <TouchableOpacity accessibilityRole="button" accessibilityLabel="지도 확대" accessibilityState={{ disabled: !camera.canZoomIn }}
-                disabled={!camera.canZoomIn} activeOpacity={0.75} style={styles.zoomButton} onPress={() => camera.changeZoom(1)}>
-                <Copy maxFontSizeMultiplier={1.2} style={[styles.zoomGlyph, !camera.canZoomIn && styles.zoomDisabled]}>+</Copy>
-              </TouchableOpacity>
-            </View>
+          {locationIssue ? <View accessibilityLiveRegion="polite" style={styles.locationNotice}>
+            <Copy style={styles.locationNoticeText}>{locationIssue.message}</Copy>
+            {locationIssue.canOpenSettings ? <TouchableOpacity accessibilityRole="button" style={styles.locationSettings}
+              onPress={() => { void Linking.openSettings().catch(() => setLocationIssue({ message: '기기 설정에서 위치 권한을 확인해 주세요.' })); }}>
+              <Copy style={styles.locationSettingsText}>권한 설정</Copy>
+            </TouchableOpacity> : null}
+          </View> : null}
+          <View style={styles.mapToolbar}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="지도 확대" accessibilityState={{ disabled: !camera.canZoomIn }}
+              disabled={!camera.canZoomIn} activeOpacity={0.75} style={styles.mapToolbarButton} onPress={() => camera.changeZoom(1)}>
+              <Copy maxFontSizeMultiplier={1.2} style={[styles.zoomGlyph, !camera.canZoomIn && styles.zoomDisabled]}>+</Copy>
+            </TouchableOpacity>
+            <View style={styles.toolbarDivider} />
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="지도 축소" accessibilityState={{ disabled: !camera.canZoomOut }}
+              disabled={!camera.canZoomOut} activeOpacity={0.75} style={styles.mapToolbarButton} onPress={() => camera.changeZoom(-1)}>
+              <Copy maxFontSizeMultiplier={1.2} style={[styles.zoomGlyph, !camera.canZoomOut && styles.zoomDisabled]}>−</Copy>
+            </TouchableOpacity>
+            <View style={styles.toolbarDivider} />
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="내 위치로 이동" activeOpacity={0.78}
-              accessibilityHint="서울 중앙의 체험 위치로 이동합니다."
-              onPress={() => { camera.center(); closeStation(); setShowLocation(true); }}
-              style={[styles.locationButton, showLocation && !stationOpen && styles.locationButtonActive]}>
-              <Icon name="target" size={22} />
+              accessibilityHint="현재 위치를 확인하고 지도를 이동합니다." aria-busy={locating}
+              onPress={recenterOnLocation} disabled={locating} style={styles.mapToolbarButton}>
+              {locating ? <ActivityIndicator color={color.accent} /> : <Icon name="target" size={22} />}
             </TouchableOpacity>
           </View>
           <StationPeek open={stationOpen} reducedMotion={reducedMotion}>
             {selected ? <View style={styles.summary}>
-              <View style={styles.summaryHeader}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="대여소 요약 닫기" activeOpacity={0.75}
+                onPress={closeStation} style={styles.closeSummary}>
+                <View pointerEvents="none" style={styles.closeIcon}>
+                  <View style={[styles.closeBar, { transform: [{ rotate: '45deg' }] }]} />
+                  <View style={[styles.closeBar, { transform: [{ rotate: '-45deg' }] }]} />
+                </View>
+              </TouchableOpacity>
+              <ScrollView key={selected.id} style={styles.summaryScroll} contentContainerStyle={styles.summaryContent}>
                 <View style={styles.stationCopy}>
                   <TextLine kind="heading">{selected.name}</TextLine>
                   <TextLine kind="muted">{selected.address}</TextLine>
                 </View>
-                <TouchableOpacity accessibilityRole="button" accessibilityLabel="대여소 요약 닫기" activeOpacity={0.75}
-                  onPress={() => closeStation()} style={styles.closeSummary}>
-                  <View pointerEvents="none" style={styles.closeIcon}>
-                    <View style={[styles.closeBar, { transform: [{ rotate: '45deg' }] }]} />
-                    <View style={[styles.closeBar, { transform: [{ rotate: '-45deg' }] }]} />
-                  </View>
-                </TouchableOpacity>
-              </View>
-              <StationAvailability station={selected} />
-              <MileageRows offers={selectedOffers} />
-              {!tenantFor(selected.tenant).rental ? <Copy style={styles.stationRegion}>조회 전용</Copy> : null}
+                <StationAvailability station={selected} />
+                <MileageRows offers={selectedOffers} />
+                {!tenantFor(selected.tenant).rental ? <Copy style={styles.stationRegion}>조회 전용</Copy> : null}
+              </ScrollView>
             </View> : null}
           </StationPeek>
           <View style={styles.rentAction}>
@@ -182,12 +212,12 @@ function MapAnchor({ camera, coordinate, selected, children }: {
   return <Animated.View pointerEvents="box-none" style={[styles.marker, selected && styles.markerActive, offset]}>{children}</Animated.View>;
 }
 
-function MapLocation({ camera }: { camera: LiveCamera }) {
-  const offset = useMapOffset(camera, project(seoulCenter));
+function MapLocation({ camera, coordinate, stale }: { camera: LiveCamera; coordinate: MapCoordinate; stale: boolean }) {
+  const offset = useMapOffset(camera, project(coordinate));
   return (
     <Animated.View pointerEvents="none" style={[styles.locationMarker, offset]} accessibilityLiveRegion="polite">
       <View style={styles.locationHalo}><View style={styles.locationDot} /></View>
-      <Copy style={styles.locationCaption}>예시 내 위치</Copy>
+      <Copy style={styles.locationCaption}>{stale ? '최근 확인 위치' : '내 위치'}</Copy>
     </Animated.View>
   );
 }
@@ -281,7 +311,7 @@ const styles = StyleSheet.create({
   searchControls: { width: '100%', maxWidth: 620, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 12, gap: 5, alignItems: 'flex-start' },
   search: { width: '100%', minHeight: 54, paddingHorizontal: 15, backgroundColor: color.white, borderWidth: 1, borderColor: color.line, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 10, boxShadow: '0 3px 14px rgba(18,46,40,.12)' },
   searchText: { ...type.body, flex: 1, minWidth: 0, color: color.muted },
-  refreshTimer: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5, backgroundColor: '#FFFFFFF5', borderWidth: 1, borderColor: color.line, borderRadius: 12, paddingHorizontal: 7, paddingVertical: 2 },
+  refreshTimer: { alignSelf: 'flex-end', maxWidth: '100%', flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5, backgroundColor: '#FFFFFFF5', borderWidth: 1, borderColor: color.line, borderRadius: 12, paddingHorizontal: 7, paddingVertical: 2 },
   refreshLabel: { ...type.caption, fontSize: 11, lineHeight: 16, color: color.muted, flexShrink: 1 },
   refreshTime: { ...type.label, fontSize: 11, lineHeight: 16, color: color.accent, fontVariant: ['tabular-nums'] },
   marker: { position: 'absolute', left: '50%', top: '50%', width: 48, height: 48, marginLeft: -24, marginTop: -24 },
@@ -295,17 +325,20 @@ const styles = StyleSheet.create({
   markerText: { ...type.action, color: color.muted, fontVariant: ['tabular-nums'] },
   markerAvailable: { color: color.accent },
   markerTextSelected: { color: color.white },
-  bottomOverlay: { position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 2 },
-  bottomControls: { width: '100%', maxWidth: 620, alignSelf: 'center', paddingHorizontal: 16, paddingBottom: 10 },
-  summary: { backgroundColor: color.white, borderWidth: 1, borderColor: color.line, borderRadius: 23, paddingTop: 13, paddingHorizontal: 15, paddingBottom: 14, gap: 8, elevation: 4, boxShadow: '0 3px 11px rgba(18,46,40,.14)' },
-  summaryHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  stationCopy: { flex: 1, minWidth: 0 },
+  bottomOverlay: { position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 2, justifyContent: 'flex-end' },
+  bottomControls: { width: '100%', maxWidth: 620, maxHeight: '100%', alignSelf: 'center', paddingHorizontal: 16, paddingBottom: 10 },
+  summary: { flex: 1, minHeight: 0, backgroundColor: color.white, borderWidth: 1, borderColor: color.line, borderRadius: 23, elevation: 4,
+    boxShadow: '0 3px 11px rgba(18,46,40,.14)' },
+  summaryScroll: { flex: 1, borderRadius: 22 },
+  summaryContent: { paddingTop: 13, paddingHorizontal: 15, paddingBottom: 14, gap: 8 },
+  stationCopy: { minHeight: 44, paddingRight: 52 },
   stock: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   stockLabel: { ...type.label, color: color.ink, flexShrink: 1 },
   stockAvailable: { color: color.accent },
   stockNote: { ...type.caption, color: color.muted },
   stationRegion: { ...type.caption, color: color.muted },
-  closeSummary: { width: 44, height: 44, flexShrink: 0, justifyContent: 'center', alignItems: 'center', borderRadius: 22, backgroundColor: color.bg },
+  closeSummary: { position: 'absolute', top: 13, right: 15, zIndex: 1, width: 44, height: 44, justifyContent: 'center',
+    alignItems: 'center', borderRadius: 22, backgroundColor: color.bg },
   closeIcon: { width: 18, height: 18, justifyContent: 'center', alignItems: 'center' },
   closeBar: { position: 'absolute', width: 16, height: 2, borderRadius: 1, backgroundColor: color.muted },
   rewardAnchor: { position: 'absolute', left: -30, right: -30, bottom: 50, alignItems: 'center' },
@@ -317,14 +350,17 @@ const styles = StyleSheet.create({
   rewardRow: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 10, paddingVertical: 6, paddingHorizontal: 8, backgroundColor: color.amberBg },
   rewardRowReturn: { backgroundColor: '#E9F4FB' },
   rewardTitle: { ...type.label, color: color.amber, flexShrink: 1 },
-  mapToolbar: { marginBottom: 8, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 },
-  zoomControls: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: color.line, borderRadius: 16, backgroundColor: color.white, boxShadow: '0 3px 10px rgba(18,46,40,.14)' },
-  zoomButton: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center' },
+  mapToolbar: { marginBottom: 8, alignSelf: 'flex-end', alignItems: 'center', borderWidth: 1, borderColor: color.line,
+    borderRadius: 16, backgroundColor: color.white, boxShadow: '0 3px 10px rgba(18,46,40,.14)' },
+  mapToolbarButton: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center' },
   zoomGlyph: { ...type.heading, fontSize: 24, lineHeight: 28, color: color.accent },
   zoomDisabled: { color: '#9DAFA6' },
-  zoomDivider: { width: 1, height: 21, backgroundColor: color.line },
-  locationButton: { width: 48, height: 48, borderWidth: 1, borderRadius: 13, borderColor: color.line, backgroundColor: color.white, alignItems: 'center', justifyContent: 'center', boxShadow: '0 3px 10px rgba(18,46,40,.14)' },
-  locationButtonActive: { borderColor: color.accent, backgroundColor: color.soft },
+  toolbarDivider: { width: 22, height: 1, backgroundColor: color.line },
+  locationNotice: { alignSelf: 'flex-end', maxWidth: '100%', marginBottom: 8, paddingHorizontal: 10, paddingVertical: 5,
+    borderRadius: 12, backgroundColor: color.white, borderWidth: 1, borderColor: color.line, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
+  locationNoticeText: { ...type.caption, color: color.ink, flexShrink: 1 },
+  locationSettings: { minHeight: 44, paddingHorizontal: 6, justifyContent: 'center' },
+  locationSettingsText: { ...type.label, color: color.accent },
   locationMarker: { position: 'absolute', left: '50%', top: '50%', width: 100, marginLeft: -50, marginTop: -15, alignItems: 'center', gap: 3 },
   locationHalo: { width: 30, height: 30, borderRadius: 15, backgroundColor: '#2C6EBA35', justifyContent: 'center', alignItems: 'center' },
   locationDot: { width: 14, height: 14, borderRadius: 7, borderWidth: 2, borderColor: color.white, backgroundColor: '#266CB2' },
