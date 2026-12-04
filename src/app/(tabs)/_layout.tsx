@@ -1,4 +1,5 @@
 import { Tabs } from 'expo-router';
+import { PlatformPressable } from 'expo-router/react-navigation';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { font } from '@/features/citizen/typography';
@@ -18,6 +19,10 @@ export default function TabsLayout() {
   return (
     <Tabs screenOptions={{
       headerShown: false,
+      tabBarButton: (props) => (
+        <PlatformPressable {...props} pressOpacity={1}
+          android_ripple={{ color: "rgba(8, 100, 84, 0.06)", borderless: false }} />
+      ),
       tabBarActiveTintColor: color.accent,
       tabBarInactiveTintColor: color.muted,
       tabBarStyle: [styles.tabBar, { height }],
@@ -36,7 +41,7 @@ export default function TabsLayout() {
           title,
           tabBarIcon: ({ focused }) => (
             <View aria-hidden style={[styles.iconPill, focused && styles.iconPillActive]}>
-              <Icon name={glyph} tint={focused ? color.white : color.muted} size={22} />
+              <Icon name={glyph} tint={focused ? color.accent : color.muted} size={22} />
             </View>
           ),
         }} />
@@ -49,7 +54,7 @@ const styles = StyleSheet.create({
   tabBar: { backgroundColor: color.white, borderTopColor: color.line },
   iconSlot: { width: 48, height: 28 },
   iconPill: { width: 48, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  iconPillActive: { backgroundColor: color.accent },
+  iconPillActive: { backgroundColor: color.soft },
   label: { fontFamily: font.semibold, fontSize: 12, lineHeight: 17, letterSpacing: -0.12, textAlign: 'center', flexShrink: 1 },
   labelActive: { fontFamily: font.bold },
   labelBelow: { marginTop: 3 },

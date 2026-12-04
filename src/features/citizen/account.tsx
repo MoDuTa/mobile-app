@@ -13,17 +13,24 @@ export function ProfileHome() {
   const due = arrearsTotal(state);
   return (
     <Page title="내 정보" tab>
-      {state.member ? (
-        <View style={profileStyles.identity}>
-          <TextLine kind="heading">모두타 시민님</TextLine>
-          <TextLine kind="muted">한빛시 · 체험 계정</TextLine>
+      <View style={profileStyles.accountPanel}>
+        <View style={profileStyles.accountRow}>
+          <View aria-hidden style={profileStyles.accountIcon}>
+            <Icon name="user" size={23} />
+          </View>
+          <View style={profileStyles.identity}>
+            {state.member ? (
+              <>
+                <TextLine kind="heading">모두타 시민님</TextLine>
+                <TextLine kind="muted">한빛시 · 체험 계정</TextLine>
+              </>
+            ) : (
+              <TextLine>로그인하면 이용권을 구매하고 자전거를 빌릴 수 있어요.</TextLine>
+            )}
+          </View>
         </View>
-      ) : (
-        <View style={profileStyles.signIn}>
-          <TextLine>로그인하면 이용권을 구매하고 자전거를 빌릴 수 있어요.</TextLine>
-          <Button title="체험 계정 로그인" onPress={() => open('login')} />
-        </View>
-      )}
+        {!state.member ? <Button title="체험 계정 로그인" onPress={() => open('login')} /> : null}
+      </View>
       {state.ride ? <MenuRow variant="card" title="이용 중인 자전거" icon="bike" onPress={() => open('ride')} /> : null}
       <View style={profileStyles.section}>
         <Copy accessibilityRole="header" style={profileStyles.sectionTitle}>이용 및 결제</Copy>
@@ -42,8 +49,10 @@ export function ProfileHome() {
 }
 
 const profileStyles = StyleSheet.create({
-  identity: { gap: 4, paddingBottom: 8 },
-  signIn: { gap: 12, paddingBottom: 8 },
+  accountPanel: { padding: 16, gap: 14, backgroundColor: color.soft, borderRadius: 14, marginBottom: 6 },
+  accountRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  accountIcon: { width: 44, height: 44, flexShrink: 0, borderRadius: 12, backgroundColor: color.white, alignItems: 'center', justifyContent: 'center' },
+  identity: { flex: 1, minWidth: 0, gap: 3 },
   section: { paddingTop: 4 },
   sectionTitle: { ...type.label, color: color.muted, paddingBottom: 3 },
 });
