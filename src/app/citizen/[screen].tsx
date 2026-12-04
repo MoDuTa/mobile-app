@@ -1,21 +1,25 @@
-import { Stack, router, useLocalSearchParams } from 'expo-router';
+import { Redirect, Stack, router, useLocalSearchParams } from 'expo-router';
 import { Account, DemoLogin, Mileage, Records } from '@/features/citizen/account';
 import { Arrears, Catalog, Checkout, OwnedPasses, PaymentResult, ProductPage } from '@/features/citizen/commerce';
 import { Policy, Search, StationDetail } from '@/features/citizen/explore';
 import { Report } from '@/features/citizen/reports';
+import { CardRegistration, Wallet, type CardOrigin } from '@/features/citizen/pay';
 import { Rental, Result, ReturnGuide, RideScreen, Scan, UnlockScreen } from '@/features/citizen/rental';
-import { isDemoBike, products } from '@/features/citizen/data';
-import { useCitizen, type Screen } from '@/features/citizen/session';
+import { productFor } from '@/features/citizen/city-passes';
+import { bikeTenant, isDemoBike } from '@/features/citizen/data';
+import { arrearsTotal, useCitizen, type Screen } from '@/features/citizen/session';
 import { HomeButton, Page, TextLine } from '@/features/citizen/ui';
 
-const routes: Record<Screen, { title: string; component: React.ComponentType<{ id?: string; bike?: string }>; public?: boolean }> = {
+const routes: Record<Screen, { title: string; component: React.ComponentType<{ id?: string; bike?: string; origin?: CardOrigin; resumePurchase?: boolean }>; public?: boolean }> = {
   search: { title: '대여소 검색', component: Search, public: true },
   station: { title: '대여소 상세', component: StationDetail, public: true },
   policy: { title: '이용 안내', component: Policy, public: true },
   login: { title: '로그인', component: Login, public: true },
   terms: { title: '이용 안내', component: Login, public: true },
-  catalog: { title: '지역 이용권', component: Catalog, public: true },
+  catalog: { title: '도시별 서비스', component: Catalog, public: true },
   product: { title: '이용권 상세', component: ProductPage, public: true },
+  pay: { title: '모두타 페이', component: Wallet },
+  'card-register': { title: '카드 등록', component: CardRegistration },
   checkout: { title: '결제', component: Checkout },
   payment: { title: '결제 결과', component: PaymentResult },
   'passes-owned': { title: '내 이용권', component: OwnedPasses },
@@ -33,7 +37,7 @@ const routes: Record<Screen, { title: string; component: React.ComponentType<{ i
 };
 
 function Login({ id, bike }: { id?: string; bike?: string }) {
-  const product = products.find((item) => item.id === id);
+  const product = productFor(id);
   return (
     <DemoLogin onComplete={() => {
       if (!product) {
@@ -42,17 +46,21 @@ function Login({ id, bike }: { id?: string; bike?: string }) {
       }
       router.dismissTo({
         pathname: '/citizen/[screen]',
-        params: { screen: 'product', id: product.id, ...(bike ? { bike } : {}) },
+        params: { screen: 'product', id: product.id, resumePurchase: '1', ...(product.tenant === bikeTenant && bike ? { bike } : {}) },
       });
     }} />
   );
 }
 
 export default function CitizenRoute() {
-  const { screen, id, bike } = useLocalSearchParams<{ screen: string; id?: string; bike?: string }>();
+  const { screen, id, bike, origin, resumePurchase } = useLocalSearchParams<{ screen: string; id?: string; bike?: string; origin?: string; resumePurchase?: string }>();
+  const cardOrigin = origin === 'product' || origin === 'checkout' || origin === 'rental' || origin === 'arrears' ? origin : 'pay';
   const session = useCitizen();
   const route = Object.prototype.hasOwnProperty.call(routes, screen) ? routes[screen as Screen] : undefined;
   if (!route) return <Page title="화면을 찾을 수 없어요"><HomeButton /></Page>;
+  if (session.ready && screen === 'scan' && arrearsTotal(session.state) > 0) {
+    return <Redirect href={{ pathname: '/citizen/[screen]', params: { screen: 'arrears' } }} />;
+  }
   const Component = route.component;
   const showingRide = session.state.ride && (screen === 'rental' || (screen === 'unlock' && !session.state.unlock));
   const showingResult = screen === 'return-guide' && !session.state.ride;
@@ -63,7 +71,7 @@ export default function CitizenRoute() {
       <Stack.Screen options={{ title }} />
       {!session.ready ? <Page title="이용 정보를 불러오는 중"><TextLine kind="muted">잠시만 기다려 주세요.</TextLine></Page> :
         needsLogin ? <DemoLogin /> :
-        <Component key={screen + ':' + (id ?? '')} id={id} bike={isDemoBike(bike) ? bike : undefined} />}
+        <Component key={screen + ':' + (id ?? '')} id={id} bike={isDemoBike(bike) ? bike : undefined} origin={cardOrigin} resumePurchase={resumePurchase === '1'} />}
     </>
   );
 }

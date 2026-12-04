@@ -1,92 +1,157 @@
-import { router } from 'expo-router';
-import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
-import { products, tenants, type Product } from './data';
+import { Link, router } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
+import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { cityServiceFor, cityServices, productFor, products, productUsage } from './city-passes';
+import { bikeTenant } from './data';
+import { beginPayment, openCardRegistration, PaymentCardPicker } from './pay';
+import { cardLabel, payEnabled, paymentName, paymentStatusLabels, paymentTenant, paymentTitles } from './pay-model';
 import { type } from './typography';
-import { createOrder, open, passProduct, refundable, refundPass, resumeRental, updatePayment, usable, useCitizen } from './session';
+import { approveOrder, arrearsTotal, availableMileage, cancelOrder, open, ownedPassStatus, passProduct, refundable, refundPass, resumeRental, selectedCard, setOrderMileage, settle, useCitizen, useClock } from './session';
 import { Button, Card, Chip, color, Copy, Empty, Field, Icon, InfoRow, MenuRow, Page, TextLine, won } from './ui';
 
+const serviceFilters = [
+  { id: 'all', title: '전체' },
+  { id: 'pass', title: '유료' },
+  { id: 'free', title: '무료' },
+  { id: 'metered', title: '시간제' },
+] as const;
+
 export function PassesHome() {
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<(typeof serviceFilters)[number]['id']>('all');
+  const terms = query.trim().toLowerCase().split(/\s+/);
+  const matches = cityServices.filter((service) => {
+    const searchable = [service.city, service.name, service.area].join(' ').toLowerCase();
+    return (filter === 'all' || service.mode === filter) && terms.every((term) => searchable.includes(term));
+  });
+  const publicServices = matches.filter((service) => service.id !== bikeTenant);
+  const demo = matches.find((service) => service.id === bikeTenant);
+
   return (
-    <Page title="이용권" subtitle="자전거를 이용할 지역의 상품을 확인해 보세요." tab>
-      <MenuRow title="내 이용권" detail="사용 가능한 이용권과 환불 상태 확인" icon="wallet" onPress={() => open('passes-owned')} />
-      <TextLine kind="heading">구매할 지역</TextLine>
-      {tenants.filter((tenant) => tenant.rental).map((tenant) => (
-        <MenuRow key={tenant.id} title={tenant.name + ' 이용권'} detail="이 지역에서 사용할 수 있는 상품" icon="ticket"
-          onPress={() => open('catalog', tenant.id)} />
-      ))}
+    <Page title="이용권" subtitle="도시별 자전거 서비스와 이용 요금을 비교해 보세요." tab>
+      <MenuRow title="내 이용권" icon="wallet" onPress={() => open('passes-owned')} />
+      <Field label="도시 또는 서비스 검색" placeholder="예: 서울, 따릉이, 누비자" value={query}
+        onChangeText={setQuery} returnKeyType="search" autoCorrect={false} />
+      <View style={styles.filters}>
+        {serviceFilters.map((item) => (
+          <TouchableOpacity key={item.id} accessibilityRole="button" accessibilityState={{ selected: filter === item.id }}
+            activeOpacity={0.75} style={[styles.filter, filter === item.id && styles.filterActive]} onPress={() => setFilter(item.id)}>
+            <Copy style={[styles.filterText, filter === item.id && styles.filterTextActive]}>{item.title}</Copy>
+          </TouchableOpacity>
+        ))}
+      </View>
+      {publicServices.length ? <View style={styles.list}>
+        <TextLine kind="heading">도시별 서비스</TextLine>
+        {publicServices.map((service) => (
+          <MenuRow key={service.id} icon={service.mode === 'pass' ? 'ticket' : 'bike'}
+            title={service.name} detail={service.city + ' · ' + (service.mode === 'pass' ? '유료 이용' : service.fare)}
+            onPress={() => open('catalog', service.id)} />
+        ))}
+      </View> : null}
+      {demo ? <View style={styles.list}>
+        <TextLine kind="heading">QR 대여 체험</TextLine>
+        <MenuRow title={demo.name} detail={demo.city + ' · 가상 지역'} icon="scan"
+          onPress={() => open('catalog', demo.id)} />
+      </View> : null}
+      {!matches.length ? <Empty title="일치하는 서비스가 없어요" description="도시나 서비스 이름을 바꾸거나 전체 항목을 확인해 주세요." /> : null}
     </Page>
   );
 }
 
 export function Catalog({ id, bike }: { id?: string; bike?: string }) {
-  const tenant = tenants.find((item) => item.id === id);
-  if (!tenant || !tenant.rental) {
+  const service = cityServiceFor(id);
+  if (!service) {
     return (
-      <Page title="이용권을 구매할 수 없는 지역이에요">
-        <Button secondary title="구매 가능한 지역 보기" onPress={() => router.navigate('/passes')} />
+      <Page title="서비스를 찾을 수 없어요">
+        <Button secondary title="도시별 서비스 보기" onPress={() => router.navigate('/passes')} />
       </Page>
     );
   }
+  const demo = service.id === bikeTenant;
+  const canPay = payEnabled(service.id) && service.mode === 'pass';
+  const options = products.filter((product) => product.tenant === service.id);
+  const sections = [
+    { title: '일일권·1회 이용', options: options.filter((product) => (product.days ?? 0) <= 1) },
+    { title: '정기권', options: options.filter((product) => (product.days ?? 0) > 1) },
+  ];
   return (
-    <Page title={tenant.name + ' 이용권'} subtitle="첫 대여 시 시작 · 1회 60분 이용">
+    <Page title={service.name} subtitle={service.city}>
       <View style={styles.hero}>
-        <View style={styles.heroIcon}><Icon name="ticket" tint="white" size={26} /></View>
+        <View style={styles.heroIcon}><Icon name={service.mode === 'pass' ? 'ticket' : 'bike'} tint="white" size={26} /></View>
         <View style={styles.heroContent}>
-          <Copy style={styles.heroTitle}>{tenant.name}에서 이용</Copy>
-          <Copy style={styles.heroCopy}>{bike ? '구매를 마치면 같은 자전거의 대여 확인으로 돌아갈 수 있어요.' : '상품을 선택하면 이용 조건과 금액을 확인할 수 있어요.'}</Copy>
+          <Copy style={styles.heroTitle}>{service.mode === 'pass' ? '이용권과 요금' : service.fare}</Copy>
+          <Copy style={styles.heroCopy}>{demo && bike ? '구매를 마치면 같은 자전거의 대여 확인으로 돌아가요.' : service.purchase}</Copy>
         </View>
       </View>
-      {products.map((product) => (
-        <MenuRow key={product.id} icon="ticket" title={product.name} detail={won(product.price) + ' · 1회 ' + product.minutes + '분'}
-          onPress={() => open('product', product.id, bike)} />
-      ))}
-      <MenuRow title="이용·반납 안내" icon="help" onPress={() => open('policy', tenant.id)} />
+      {service.source ? <Link href={service.source} style={styles.sourceLink}>운영사 공식 안내</Link> : null}
+      {options.length ? <>
+        <TextLine kind="muted">{canPay ? '모두타 페이로 이용권 결제를 체험할 수 있어요.' : '이용권 구매 방법은 운영사 공식 안내에서 확인할 수 있어요.'}</TextLine>
+        {sections.filter((section) => section.options.length).map((section) => (
+          <View key={section.title} style={styles.list}>
+            <TextLine kind="heading">{section.title}</TextLine>
+            {section.options.map((product) => (
+              <MenuRow key={product.id} icon="ticket" title={product.name}
+                detail={[won(product.price), productUsage(product)].filter(Boolean).join(' · ')}
+                onPress={() => open('product', product.id, demo ? bike : undefined)} />
+            ))}
+          </View>
+        ))}
+      </> : null}
+      {service.mode === 'pass' && service.surcharge ? <Card>
+        <TextLine kind="heading">초과 요금</TextLine>
+        <TextLine>{service.surcharge}</TextLine>
+      </Card> : null}
+      {demo ? <MenuRow title="이용·반납 안내" icon="help" onPress={() => open('policy', bikeTenant)} /> : null}
     </Page>
   );
 }
 
-function begin(product: Product | undefined, session: ReturnType<typeof useCitizen>, bike?: string) {
-  const existing = session.state.payments.find((item) => item.productId === product?.id && (item.status === 'pending' || item.status === 'approving'));
-  if (existing) {
-    open(existing.status === 'pending' ? 'checkout' : 'payment', existing.id, bike);
-    return;
-  }
-  const now = Date.now();
-  const id = 'pay-' + now;
-  session.change((value) => createOrder(value, id, product, now));
-  open('checkout', id, bike);
-}
-
-export function ProductPage({ id, bike }: { id?: string; bike?: string }) {
+export function ProductPage({ id, bike, resumePurchase }: { id?: string; bike?: string; resumePurchase?: boolean }) {
   const session = useCitizen();
-  const product = products.find((item) => item.id === id);
-  if (!product) return <Page title="이용권을 찾을 수 없어요" />;
+  const resumed = useRef(false);
+  const product = productFor(id);
+  const service = cityServiceFor(product?.tenant);
+  const demo = product?.tenant === bikeTenant;
+  const rentalBike = demo ? bike : undefined;
   const signedIn = session.state.member && session.state.consent;
-  const blocked = signedIn && session.state.arrears > 0;
+  const canPay = !!service && payEnabled(service.id);
+  const blocked = signedIn && arrearsTotal(session.state) > 0;
+
+  useEffect(() => {
+    if (!resumePurchase || resumed.current || !product || !canPay || !signedIn) return;
+    resumed.current = true;
+    router.setParams({ resumePurchase: '0' });
+    if (blocked) open('arrears', undefined, rentalBike);
+    else beginPayment(session, { kind: 'pass', product }, rentalBike);
+  }, [blocked, canPay, product, rentalBike, resumePurchase, session, signedIn]);
+
+  if (!product || !service) return <Page title="이용권을 찾을 수 없어요" />;
+  const usage = productUsage(product);
   return (
-    <Page title={product.name} subtitle="한빛시 · 체험용 이용권">
+    <Page title={product.name} subtitle={service.city + ' · ' + service.name}>
       <Card>
-        <Chip>첫 대여 시 시작</Chip>
+        <Chip tone={canPay ? 'green' : 'plain'}>{demo ? '첫 대여 시 시작' : canPay ? '체험 결제' : '요금 안내'}</Chip>
         <TextLine kind="amount">{won(product.price)}</TextLine>
-        <InfoRow label="유효 기간" value={product.days + '일'} />
-        <InfoRow label="1회 이용 시간" value={product.minutes + '분'} />
-        <TextLine kind="muted">유효 기간 동안 한 번에 한 대를 빌릴 수 있어요.</TextLine>
+        {product.days ? <InfoRow label="유효 기간" value={product.days + '일'} /> : null}
+        {usage ? <InfoRow label="기본 이용" value={usage} /> : null}
+        {service.mode === 'pass' && service.surcharge ? <TextLine kind="muted">{service.surcharge}</TextLine> : null}
+        {!demo && canPay ? <TextLine kind="muted">이용권은 체험용으로 발급돼요. 실제 자전거 이용은 운영사에서 진행해 주세요.</TextLine> : null}
       </Card>
-      <MenuRow title="이용·반납 안내" icon="help" onPress={() => open('policy', 'demo')} />
-      {blocked ? <Empty title="현재 이용권을 구매할 수 없어요" description="미납 요금을 먼저 납부해 주세요." /> : null}
-      <Button title={blocked ? '미납 요금 보기' : '구매 진행'} icon="ticket"
+      {demo ? <MenuRow title="이용·반납 안내" icon="help" onPress={() => open('policy', bikeTenant)} /> : null}
+      {service.source ? <Link href={service.source} style={styles.sourceLink}>운영사 공식 안내</Link> : null}
+      {canPay && blocked ? <Empty title="현재 이용권을 구매할 수 없어요" description="미납 요금을 먼저 납부해 주세요." /> : null}
+      {canPay ? <Button title={blocked ? '미납 요금 보기' : '구매 진행'} icon="ticket"
         onPress={() => {
           if (!signedIn) {
-            open('login', product.id, bike);
+            open('login', product.id, rentalBike);
             return;
           }
           if (blocked) {
-            open('arrears', undefined, bike);
+            open('arrears', undefined, rentalBike);
             return;
           }
-          begin(product, session, bike);
-        }} />
+          beginPayment(session, { kind: 'pass', product }, rentalBike);
+        }} /> : null}
     </Page>
   );
 }
@@ -95,83 +160,159 @@ export function Checkout({ id, bike }: { id?: string; bike?: string }) {
   const { state, change } = useCitizen();
   const payment = state.payments.find((item) => item.id === id);
   const [failure, setFailure] = useState(false);
+  const [cardId, setCardId] = useState<string>();
   if (!payment) return <Page title="결제 정보를 찾을 수 없어요" />;
   if (payment.status !== 'pending') return <PaymentResult id={id} bike={bike} />;
-  const max = Math.min(state.balance, payment.amount);
+
+  const card = selectedCard(state, cardId);
+  const available = availableMileage(state);
+  const max = Math.min(available, payment.amount);
   const amount = payment.amount - payment.points;
-  const product = products.find((item) => item.id === payment.productId);
+  const service = cityServiceFor(paymentTenant(payment));
+  const addCard = () => openCardRegistration('checkout', payment.id, bike);
+  const pointsUnavailable = payment.points > available;
+
   function submit(cancel: boolean) {
     if (!payment) return;
+    if (!cancel && (!card || pointsUnavailable)) return;
     const now = Date.now();
-    change((value) => updatePayment(value, payment.id, (item) => item.status !== 'pending' ? item :
-      { ...item, status: cancel ? 'canceled' : 'approving', resolveAt: now + 1500, failure: failure && amount > 0 }));
-    router.replace({ pathname: '/citizen/[screen]', params: { screen: 'payment', id: payment.id, ...(bike ? { bike } : {}) } });
+    change((value) => {
+      if (cancel) return cancelOrder(value, payment.id);
+      return card ? approveOrder(value, payment.id, card.id, failure, now) : value;
+    });
+    router.replace({ pathname: '/citizen/[screen]', params: { screen: 'payment', id: payment.id, bike } });
   }
+
   return (
-    <Page title="결제 확인" subtitle="테스트 결제 · 실제 청구 없음"
-      footer={<><Button title={amount === 0 ? '포인트로 결제' : won(amount) + ' 결제'} icon="wallet" onPress={() => submit(false)} />
+    <Page title="결제 확인" subtitle="모두타 페이 · 체험 결제"
+      footer={<><Button title={!card ? '카드 등록' : amount === 0 ? '마일리지로 결제' : won(amount) + ' 결제'} icon="wallet"
+        disabled={!!card && pointsUnavailable} onPress={card ? () => submit(false) : addCard} />
         <Button title="결제 취소" secondary onPress={() => submit(true)} /></>}>
       <Card>
-        <TextLine kind="heading">{product?.name ?? '미납 요금'}</TextLine>
-        <InfoRow label="이용 지역" value="한빛시" />
+        <TextLine kind="heading">{paymentName(payment)}</TextLine>
+        {service ? <InfoRow label="자전거 서비스" value={service.city + ' · ' + service.name} /> : null}
         <InfoRow label="상품 금액" value={won(payment.amount)} />
-        <InfoRow label="마일리지 적용" value={'−' + won(payment.points)} />
-        <InfoRow label="보유 마일리지" value={state.balance.toLocaleString('ko-KR') + 'P'} />
-        <Button secondary title={payment.points ? '마일리지 사용 안 함' : '마일리지 최대 적용'} disabled={!max}
-          onPress={() => change((value) => updatePayment(value, payment.id, (item) => item.status === 'pending' ? { ...item, points: item.points ? 0 : max } : item))} />
+        <InfoRow label="보유 마일리지" value={available.toLocaleString('ko-KR') + 'P'} />
+        <Field label="사용할 마일리지" placeholder="0" keyboardType="number-pad"
+          value={payment.points ? String(payment.points) : ''}
+          onChangeText={(text) => change((value) => setOrderMileage(value, payment.id, Number(text.replace(/[^0-9]/g, ''))))} />
+        {pointsUnavailable ? <TextLine kind="danger">사용 가능한 마일리지가 바뀌었어요. 금액을 다시 적용해 주세요.</TextLine> : null}
+        <Button secondary title={payment.points === max && max > 0 ? '마일리지 사용 안 함' : '마일리지 최대 적용'} disabled={!max && !payment.points}
+          onPress={() => change((value) => setOrderMileage(value, payment.id, payment.points === max ? 0 : max))} />
       </Card>
+      {card ? <PaymentCardPicker title="결제 카드" card={card} onSelect={setCardId} onAdd={addCard}
+        description={amount === 0 ? '전액 마일리지로 결제하며 카드에서 청구되는 금액은 0원이에요.' : undefined} />
+        : <Empty title="등록한 카드가 없어요" description="카드를 등록한 뒤 이 주문으로 돌아올 수 있어요." />}
       <Card><TextLine kind="muted">결제할 금액</TextLine><TextLine kind="amount">{won(amount)}</TextLine></Card>
-      <Field label="테스트 옵션" value={failure ? '실패' : '성공'} editable={false} />
-      <Button secondary title={failure ? '성공 응답으로 변경' : '실패 응답으로 변경'} onPress={() => setFailure(!failure)} />
+      {amount > 0 ? <Button secondary title={failure ? '승인 성공 응답으로 변경' : '카드 승인 실패 체험'} onPress={() => setFailure(!failure)} /> : null}
     </Page>
   );
 }
 
-const paymentTitles = { pending: '결제 대기 중', approving: '결제 결과를 확인하고 있어요', paid: '결제가 완료됐어요', failed: '결제에 실패했어요', canceled: '결제를 취소했어요', expired: '결제 시간이 지났어요' };
-
 export function PaymentResult({ id, bike }: { id?: string; bike?: string }) {
-  const { state } = useCitizen();
+  const { state, change } = useCitizen();
   const payment = state.payments.find((item) => item.id === id);
   if (!payment) return <Page title="결제 정보를 찾을 수 없어요" />;
   const fulfilled = payment.fulfilled || !payment.fulfillAt;
   const paid = payment.status === 'paid';
-  const returnBike = paid && fulfilled && bike;
+  const refunded = payment.status === 'refunded';
+  const product = productFor(payment.productId);
+  const service = cityServiceFor(paymentTenant(payment));
+  const arrearsCleared = paid && fulfilled && payment.kind === 'arrears' && arrearsTotal(state) === 0;
+  const returnBike = paid && fulfilled && (product?.tenant === bikeTenant || arrearsCleared) ? bike : undefined;
+  const processing = payment.status === 'approving' || (paid && !fulfilled);
   return (
-    <Page title={paymentTitles[payment.status]} subtitle="테스트 결제 · 실제 청구 없음">
+    <Page title={paymentTitles[payment.status]} subtitle="모두타 페이 · 체험 결제">
       <Card>
-        <View style={styles.resultIcon}><Icon name={paid ? 'check' : 'clock'} size={28} /></View>
-        <InfoRow label="결제 금액" value={won(payment.amount - payment.points)} />
-        <InfoRow label="결제 상태" value={paymentTitles[payment.status]} />
-        {paid ? <InfoRow label={payment.kind === 'pass' ? '이용권' : '미납 요금'} value={fulfilled ? payment.kind === 'pass' ? '발급 완료' : '납부 완료' : payment.kind === 'pass' ? '발급 중' : '납부 반영 중'} /> : null}
+        <View style={styles.resultIcon}><Icon name={paid || refunded ? 'check' : 'clock'} size={28} /></View>
+        <TextLine kind="heading">{paymentName(payment)}</TextLine>
+        {service ? <InfoRow label="자전거 서비스" value={service.city + ' · ' + service.name} /> : null}
+        {payment.card ? <InfoRow label="결제 카드" value={cardLabel(payment.card)} /> : null}
+        <InfoRow label={refunded ? '카드 결제 취소' : paid ? '카드 결제 금액' : '카드 결제 요청액'} value={won(payment.amount - payment.points)} />
+        {payment.points || refunded ? <InfoRow label={refunded ? '반환 마일리지' : '사용 마일리지'} value={payment.points.toLocaleString('ko-KR') + 'P'} /> : null}
+        <InfoRow label="결제 상태" value={paymentStatusLabels[payment.status]} />
+        {paid && payment.kind === 'pass' ? <InfoRow label="이용권" value={fulfilled ? '발급 완료' : '발급 중'} /> : null}
+        {paid && payment.kind === 'arrears' ? <InfoRow label="미납 요금" value={fulfilled ? '납부 완료' : '납부 반영 중'} /> : null}
       </Card>
-      {payment.status === 'approving' || (paid && !fulfilled) ? <TextLine kind="muted">이 화면을 닫아도 결제 내역에서 결과를 확인할 수 있어요.</TextLine>
-        : returnBike ? <Button title="대여 확인으로 돌아가기" icon="bike" onPress={() => resumeRental(returnBike)} />
-        : <Button title={paid && payment.kind === 'pass' ? '내 이용권 보기' : '지도 홈'} onPress={() => paid && payment.kind === 'pass' ? open('passes-owned') : router.dismissTo('/')} />}
+      {processing ? <>
+        <TextLine kind="muted">이 화면을 닫아도 결제 내역에서 결과를 확인할 수 있어요.</TextLine>
+        <Button title="상태 다시 확인" secondary onPress={() => change((value) => settle(value, Date.now()))} />
+      </> : returnBike ? <Button title="대여 확인으로 돌아가기" icon="bike" onPress={() => resumeRental(returnBike)} />
+        : (paid || refunded) && payment.kind === 'pass' ? <Button title="내 이용권 보기" onPress={() => open('passes-owned')} />
+        : arrearsCleared ? <Button title="자전거 QR 대여" icon="scan" onPress={() => router.replace({ pathname: '/citizen/[screen]', params: { screen: 'scan' } })} />
+        : payment.kind === 'arrears' ? <Button title="미납 요금 보기" onPress={() => open('arrears', undefined, bike)} />
+        : payment.kind === 'overage' && payment.rideId ? <Button title="반납 결과 보기" onPress={() => open('result', payment.rideId)} />
+        : product ? <Button title="상품으로 돌아가기" onPress={() => router.dismissTo({ pathname: '/citizen/[screen]', params: { screen: 'product', id: product.id, bike } })} />
+        : <Button title="지도 홈" onPress={() => router.dismissTo('/')} />}
     </Page>
   );
 }
 
+type OwnedPassStatus = ReturnType<typeof ownedPassStatus>;
+
+const ownedPassStatuses: Record<OwnedPassStatus, { title: string; empty: string }> = {
+  available: { title: '사용 가능', empty: '구매한 이용권 중 첫 이용 전인 이용권이 여기에 표시돼요.' },
+  'in-use': { title: '사용 중', empty: '첫 대여를 시작한 뒤 유효 기간이 남은 이용권이 여기에 표시돼요.' },
+  refunded: { title: '환불 완료', empty: '환불을 완료한 이용권이 여기에 표시돼요.' },
+  expired: { title: '만료', empty: '유효 기간이 지난 이용권이 여기에 표시돼요.' },
+};
+const ownedPassFilters = Object.keys(ownedPassStatuses) as OwnedPassStatus[];
+
 export function OwnedPasses() {
   const { state, change } = useCitizen();
+  const [filter, setFilter] = useState<OwnedPassStatus>('available');
   const [confirm, setConfirm] = useState<string | null>(null);
+  const now = useClock();
+  const passes = state.passes.filter((pass) => ownedPassStatus(pass, now) === filter);
+  const { title, empty } = ownedPassStatuses[filter];
+  const paidOrders = new Map(state.payments.filter((payment) => payment.status === 'paid').map((payment) => [payment.id, payment]));
+
   return (
     <Page title="내 이용권">
-      {state.passes.length ? state.passes.map((pass) => (
-        <Card key={pass.id}>
-          <Chip tone={usable(pass) ? 'green' : 'plain'}>{pass.refunded ? '환불 완료' : usable(pass) ? '이용 가능' : '만료'}</Chip>
-          <TextLine kind="heading">{passProduct(pass)?.name}</TextLine>
-          <InfoRow label="이용 지역" value="한빛시" />
-          <InfoRow label="유효 기간" value={pass.firstUse ? '이용 시작됨' : '첫 대여부터 시작'} />
-          {refundable(pass, state) ? <>
-            {confirm === pass.id ? <TextLine kind="muted">테스트 결제를 환불하고 사용한 포인트를 돌려받아요.</TextLine> : null}
-            <Button secondary title={confirm === pass.id ? '환불 확인' : '환불 요청'} onPress={() => {
-              if (confirm !== pass.id) { setConfirm(pass.id); return; }
-              change((value) => refundPass(value, pass.id));
-              setConfirm(null);
-            }} />
-          </> : null}
-        </Card>
-      )) : <Empty title="보유한 이용권이 없어요" description="한빛시 이용권을 먼저 구매해 주세요." />}
+      <View style={styles.filters}>
+        {ownedPassFilters.map((status) => (
+          <TouchableOpacity key={status} accessibilityRole="button" accessibilityState={{ selected: filter === status }} aria-pressed={filter === status}
+            activeOpacity={0.75} style={[styles.filter, styles.ownedFilter, filter === status && styles.filterActive]}
+            onPress={() => { setFilter(status); setConfirm(null); }}>
+            <Copy style={[styles.filterText, filter === status && styles.filterTextActive]}>{ownedPassStatuses[status].title}</Copy>
+          </TouchableOpacity>
+        ))}
+      </View>
+      {passes.length ? (
+        <View style={styles.list}>
+          <TextLine kind="heading">{title + ' ' + passes.length + '장'}</TextLine>
+          {passes.map((pass) => {
+            const product = passProduct(pass);
+            const service = cityServiceFor(product?.tenant);
+            const demo = service?.id === bikeTenant;
+            const period = product?.days ? product.days + '일' : (product ? productUsage(product) : undefined);
+            const payment = paidOrders.get(pass.id);
+            const canRefund = payment && refundable(pass, state, now);
+            const confirming = confirm === pass.id;
+            return (
+              <Card key={pass.id}>
+                <TextLine kind="heading">{product?.name ?? '이용권'}</TextLine>
+                {service && !demo ? <Chip tone="plain">체험 발급</Chip> : null}
+                {service ? <InfoRow label="자전거 서비스" value={service.city + ' · ' + service.name} /> : null}
+                {demo && filter === 'available' ? <InfoRow label="이용 시작" value="첫 대여부터 시작" /> : null}
+                {period ? <InfoRow label="이용 조건" value={period} /> : null}
+                {canRefund ? <>
+                  {confirming && payment ? <>
+                    <InfoRow label="카드 결제 취소" value={won(payment.amount - payment.points)} />
+                    <InfoRow label="반환 마일리지" value={payment.points.toLocaleString('ko-KR') + 'P'} />
+                  </> : null}
+                  <Button secondary title={confirming ? '환불 확인' : '환불 요청'} onPress={() => {
+                    if (!confirming) { setConfirm(pass.id); return; }
+                    change((value) => refundPass(value, pass.id));
+                    setConfirm(null);
+                    setFilter('refunded');
+                  }} />
+                </> : null}
+              </Card>
+            );
+          })}
+        </View>
+      ) : <Empty title={filter === 'available' ? '사용 가능한 이용권이 없어요' : '해당하는 이용권이 없어요'} description={empty} />}
       <Button title="이용권 둘러보기" secondary onPress={() => router.dismissTo('/passes')} />
     </Page>
   );
@@ -179,21 +320,43 @@ export function OwnedPasses() {
 
 export function Arrears({ bike }: { bike?: string }) {
   const session = useCitizen();
+  const total = arrearsTotal(session.state);
+  const tenants = [...new Set(session.state.debts.map((debt) => debt.tenant))];
   return (
     <Page title="미납 요금">
-      {session.state.arrears > 0 ? <Card>
-        <Chip tone="amber">납부 필요</Chip>
-        <TextLine kind="amount">{won(session.state.arrears)}</TextLine>
-        <InfoRow label="지자체" value="한빛시" />
-        <TextLine kind="muted">모든 미납 요금을 납부하면 이용권 구매와 새 대여를 할 수 있어요.</TextLine>
-        <Button title="미납 요금 결제" onPress={() => begin(undefined, session, bike)} />
-      </Card> : <Empty title="미납 요금이 없어요" description="반납 시 확정된 초과 요금이 있으면 여기에 표시돼요." />}
-      {!session.state.arrears && bike ? <Button title="대여 확인으로 돌아가기" onPress={() => resumeRental(bike)} /> : null}
+      {total > 0 ? (
+        <Card>
+          <Chip tone="amber">납부 필요</Chip>
+          <TextLine kind="amount">{won(total)}</TextLine>
+          <TextLine kind="muted">모든 미납 요금을 납부하면 이용권 구매와 새 대여를 할 수 있어요.</TextLine>
+        </Card>
+      ) : <Empty title="미납 요금이 없어요" description="자동 결제에 실패한 초과 요금이 여기에 표시돼요." />}
+      {tenants.map((tenant) => {
+        const service = cityServiceFor(tenant);
+        const label = service ? service.city + ' · ' + service.name : tenant;
+        const due = arrearsTotal(session.state, tenant);
+        return (
+          <Card key={tenant}>
+            <TextLine kind="heading">{label}</TextLine>
+            <InfoRow label="납부할 요금" value={won(due)} />
+            <Button title={won(due) + ' 납부하기'} onPress={() => beginPayment(session, { kind: 'arrears', tenant }, bike)} />
+          </Card>
+        );
+      })}
+      {!total && bike ? <Button title="대여 확인으로 돌아가기" onPress={() => resumeRental(bike)} /> : null}
     </Page>
   );
 }
 
 const styles = StyleSheet.create({
+  list: { gap: 8 },
+  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  filter: { minHeight: 44, maxWidth: '100%', borderWidth: 1, borderColor: color.line, borderRadius: 22, backgroundColor: color.white, justifyContent: 'center', paddingVertical: 7, paddingHorizontal: 12 },
+  ownedFilter: { minWidth: 44, paddingHorizontal: 9 },
+  filterActive: { backgroundColor: color.soft, borderColor: color.accent },
+  filterText: { ...type.label, color: color.muted, textAlign: 'center' },
+  filterTextActive: { color: color.accent },
+  sourceLink: { ...type.action, color: color.accent, textAlign: 'center', textDecorationLine: 'underline', padding: 12 },
   hero: { backgroundColor: color.accent, borderRadius: 22, padding: 19, gap: 14, flexDirection: 'row', alignItems: 'center' },
   heroIcon: { width: 50, height: 50, borderRadius: 16, backgroundColor: '#FFFFFF22', alignItems: 'center', justifyContent: 'center' },
   heroContent: { flex: 1, minWidth: 0, gap: 5 },

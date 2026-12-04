@@ -25,7 +25,6 @@ const icons = {
   bolt: require('@/assets/citizen/bolt.png'),
   wallet: require('@/assets/citizen/wallet.png'),
   help: require('@/assets/citizen/help.png'),
-  list: require('@/assets/citizen/list.png'),
   lock: require('@/assets/citizen/lock.png'),
 };
 

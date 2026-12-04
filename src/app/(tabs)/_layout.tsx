@@ -1,7 +1,8 @@
 import { Tabs } from 'expo-router';
-import { Platform } from 'react-native';
+import { StyleSheet, View, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { font } from '@/features/citizen/typography';
-import { color, Icon, type IconName } from '@/features/citizen/ui';
+import { color, Copy, Icon, type IconName } from '@/features/citizen/ui';
 
 const tabs: { name: string; title: string; glyph: IconName }[] = [
   { name: 'index', title: '지도', glyph: 'map' },
@@ -10,17 +11,47 @@ const tabs: { name: string; title: string; glyph: IconName }[] = [
 ];
 
 export default function TabsLayout() {
+  const { bottom } = useSafeAreaInsets();
+  const { fontScale } = useWindowDimensions();
+  const height = 62 + bottom + Math.max(0, fontScale - 1) * 18;
+
   return (
     <Tabs screenOptions={{
       headerShown: false,
       tabBarActiveTintColor: color.accent,
       tabBarInactiveTintColor: color.muted,
-      tabBarStyle: { backgroundColor: color.white, borderTopColor: color.line, paddingTop: 5, ...(Platform.OS === 'web' ? { height: 65, paddingBottom: 7 } : {}) },
-      tabBarLabelStyle: { fontFamily: font.semibold, fontSize: 12, lineHeight: 17, letterSpacing: -0.12 },
+      tabBarStyle: [styles.tabBar, { height }],
+      tabBarIconStyle: styles.iconSlot,
+      tabBarLabel: ({ focused, color: tint, position, children }) => (
+        <Copy style={[
+          styles.label, { color: tint }, focused && styles.labelActive,
+          position === 'beside-icon' ? styles.labelBeside : styles.labelBelow,
+        ]}>
+          {children}
+        </Copy>
+      ),
     }}>
       {tabs.map(({ name, title, glyph }) => (
-        <Tabs.Screen key={name} name={name} options={{ title, tabBarIcon: ({ focused }) => <Icon name={glyph} tint={focused ? color.accent : color.muted} size={23} /> }} />
+        <Tabs.Screen key={name} name={name} options={{
+          title,
+          tabBarIcon: ({ focused }) => (
+            <View aria-hidden style={[styles.iconPill, focused && styles.iconPillActive]}>
+              <Icon name={glyph} tint={focused ? color.white : color.muted} size={22} />
+            </View>
+          ),
+        }} />
       ))}
     </Tabs>
   );
 }
+
+const styles = StyleSheet.create({
+  tabBar: { backgroundColor: color.white, borderTopColor: color.line },
+  iconSlot: { width: 48, height: 28 },
+  iconPill: { width: 48, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  iconPillActive: { backgroundColor: color.accent },
+  label: { fontFamily: font.semibold, fontSize: 12, lineHeight: 17, letterSpacing: -0.12, textAlign: 'center', flexShrink: 1 },
+  labelActive: { fontFamily: font.bold },
+  labelBelow: { marginTop: 3 },
+  labelBeside: { marginStart: 6 },
+});
