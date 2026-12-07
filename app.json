@@ -4,24 +4,24 @@
     "slug": "mobile-app",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/citizen/app-icon.png",
+    "icon": "./assets/citizen/moduta-github.png",
     "scheme": "mobileapp",
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.moduta.mobileapp",
-      "icon": "./assets/citizen/app-icon.png"
+      "icon": "./assets/citizen/moduta-github.png"
     },
     "android": {
       "package": "com.moduta.mobileapp",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/citizen/adaptive-icon.png",
+        "foregroundImage": "./assets/citizen/moduta-github.png",
         "backgroundColor": "#086454"
       },
       "predictiveBackGestureEnabled": false
     },
     "web": {
       "output": "server",
-      "favicon": "./assets/citizen/app-icon.png"
+      "favicon": "./assets/citizen/moduta-github.png"
     },
     "plugins": [
       "expo-router",
@@ -29,7 +29,7 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#086454",
-          "image": "./assets/citizen/adaptive-icon.png",
+          "image": "./assets/citizen/moduta-github.png",
           "imageWidth": 144
         }
       ],

@@ -1,5 +1,5 @@
 import { Link } from 'expo-router';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, TouchableOpacity, View, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -11,13 +11,14 @@ import { readMapLocation, type LocationIssue } from './map-location';
 import { MapTiles } from './map-tiles';
 import { MapPinMotion, StationPeek, useReducedMotion } from './map-motion';
 import { mileageOffers, useStationFeed, type LiveStation, type MileageOffer } from './station-feed';
-import { arrearsTotal, open, useCitizen, type Screen } from './session';
+import { arrearsTotal, open, useCitizen, useClock, type Screen } from './session';
 import { Button, Card, color, Copy, Empty, Field, Icon, InfoRow, MenuRow, Page, TextLine, type IconName } from './ui';
 
 import { type } from './typography';
 
 export function MapHome() {
   const { state, ready, change } = useCitizen();
+  const now = useClock(Boolean(state.ride));
   const { stations: mapStations, refresh } = useStationFeed();
   const reducedMotion = useReducedMotion();
   const camera = useMapCamera(reducedMotion);
@@ -28,6 +29,7 @@ export function MapHome() {
   const [locating, setLocating] = useState(false);
   const [locationIssue, setLocationIssue] = useState<LocationIssue>();
   const locationRequest = useRef(false);
+  const initialLocationRequested = useRef(false);
   useEffect(() => () => { locationRequest.current = false; }, []);
   const groups: { left: number; top: number; stations: LiveStation[] }[] = [];
   for (const station of mapStations) {
@@ -39,20 +41,25 @@ export function MapHome() {
   }
   const selected = mapStations.find((station) => station.id === selection?.id);
   const stationOpen = !!(selectedId && selected);
-  const closeStation = () => setSelection((value) => value?.open ? { ...value, open: false } : value);
+  const closeStation = useCallback(() => setSelection((value) => value?.open ? { ...value, open: false } : value), []);
   const selectedOffers = selected ? mileageOffers(selected, refresh) : [];
   const countdown = refresh.status === 'ready'
     ? Math.floor(refresh.remainingSeconds / 60).toString().padStart(2, '0') + ':' + (refresh.remainingSeconds % 60).toString().padStart(2, '0')
     : undefined;
-  const refreshLabel = countdown ? '마일리지 갱신까지'
+  const refreshLabel = countdown ? '마일리지 갱신'
     : refresh.status === 'refreshing' ? '마일리지 갱신 중' : '마일리지 갱신 시각 확인 중';
+  const rideElapsed = state.ride ? Math.max(0, now - state.ride.started) : 0;
+  const rideMinutes = Math.floor(rideElapsed / 60_000);
+  const rideSeconds = Math.floor(rideElapsed / 1_000) % 60;
+  const rideTime = rideMinutes + ':' + rideSeconds.toString().padStart(2, '0');
+  const rideOverdue = !!state.ride && rideElapsed > state.ride.minutes * 60_000;
   const action: { label: string; icon: IconName; screen: Screen } = state.ride
-    ? { label: '이용 중인 자전거 보기', icon: 'clock', screen: 'ride' }
+    ? { label: rideOverdue ? '대여 시간 초과 · ' + rideTime : '대여 중 · ' + rideTime, icon: 'clock', screen: 'ride' }
     : state.unlock && state.member
       ? { label: '잠금 해제 상태 보기', icon: 'lock', screen: 'unlock' }
       : { label: '자전거 QR 대여', icon: 'scan', screen: arrearsTotal(state) > 0 ? 'arrears' : 'scan' };
 
-  async function recenterOnLocation() {
+  const recenterOnLocation = useCallback(async () => {
     if (locationRequest.current) return;
     locationRequest.current = true;
     setLocating(true);
@@ -68,7 +75,14 @@ export function MapHome() {
     setLocation(result.coordinate);
     closeStation();
     camera.center(result.coordinate);
-  }
+  }, [camera, closeStation]);
+
+  useEffect(() => {
+    if (!ready || initialLocationRequested.current) return;
+    initialLocationRequested.current = true;
+    const timer = setTimeout(() => { void recenterOnLocation(); }, 0);
+    return () => clearTimeout(timer);
+  }, [ready, recenterOnLocation]);
 
   return (
     <GestureHandlerRootView style={styles.page}>
@@ -80,7 +94,8 @@ export function MapHome() {
           {location ? <MapLocation camera={camera.live} coordinate={location} stale={!!locationIssue} /> : null}
           {groups.map(({ stations }) => {
             const [station] = stations;
-            if (stations.length > 1) return (
+            if (stations.length > 1) {
+              return (
               <MapAnchor key={station.id} camera={camera.live} coordinate={station}>
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel={'대여소 ' + stations.length + '곳 확대'}
                   activeOpacity={0.82} style={styles.markerButton} onPress={() => {
@@ -96,7 +111,8 @@ export function MapHome() {
                   </View>
                 </TouchableOpacity>
               </MapAnchor>
-            );
+              );
+            }
             const active = mileageOffers(station, refresh);
             const markerSelected = station.id === selectedId;
             const rentalReady = tenantFor(station.tenant).rental && !station.stale && (station.bikes ?? 0) > 0;
@@ -193,7 +209,7 @@ export function MapHome() {
             </View> : null}
           </StationPeek>
           <View style={styles.rentAction}>
-            <Button disabled={!ready} icon={action.icon} title={action.label} onPress={() => open(action.screen)} />
+            <Button disabled={!ready} danger={rideOverdue} icon={action.icon} title={action.label} onPress={() => open(action.screen)} />
           </View>
           <View pointerEvents="box-none" style={styles.mapAttribution}>
             <View style={styles.mapSource}><Copy style={styles.sourceText}>체험 대여소</Copy></View>
@@ -309,7 +325,7 @@ const styles = StyleSheet.create({
   mapSurface: { overflow: 'hidden', ...Platform.select({ web: { touchAction: 'none' } as ViewStyle }) },
   searchOverlay: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 3 },
   searchControls: { width: '100%', maxWidth: 620, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 12, gap: 5, alignItems: 'flex-start' },
-  search: { width: '100%', minHeight: 54, paddingHorizontal: 15, backgroundColor: color.white, borderWidth: 1, borderColor: color.line, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 10, boxShadow: '0 3px 14px rgba(18,46,40,.12)' },
+  search: { width: '100%', minHeight: 54, paddingHorizontal: 15, backgroundColor: color.white, borderWidth: 1, borderColor: color.line, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 10, boxShadow: '0 2px 8px rgba(18,46,40,.10)' },
   searchText: { ...type.body, flex: 1, minWidth: 0, color: color.muted },
   refreshTimer: { alignSelf: 'flex-end', maxWidth: '100%', flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5, backgroundColor: '#FFFFFFF5', borderWidth: 1, borderColor: color.line, borderRadius: 12, paddingHorizontal: 7, paddingVertical: 2 },
   refreshLabel: { ...type.caption, fontSize: 11, lineHeight: 16, color: color.muted, flexShrink: 1 },
@@ -327,7 +343,7 @@ const styles = StyleSheet.create({
   markerTextSelected: { color: color.white },
   bottomOverlay: { position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 2, justifyContent: 'flex-end' },
   bottomControls: { width: '100%', maxWidth: 620, maxHeight: '100%', alignSelf: 'center', paddingHorizontal: 16, paddingBottom: 10 },
-  summary: { flex: 1, minHeight: 0, backgroundColor: color.white, borderWidth: 1, borderColor: color.line, borderRadius: 23, elevation: 4,
+  summary: { flex: 1, minHeight: 0, backgroundColor: color.white, borderWidth: 1, borderColor: color.line, borderRadius: 16, elevation: 3,
     boxShadow: '0 3px 11px rgba(18,46,40,.14)' },
   summaryScroll: { flex: 1, borderRadius: 22 },
   summaryContent: { paddingTop: 13, paddingHorizontal: 15, paddingBottom: 14, gap: 8 },

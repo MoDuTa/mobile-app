@@ -290,7 +290,7 @@ export function useMapCamera(reducedMotion: boolean) {
       setViewport((old) => old.width === width && old.height === height ? old : { width, height });
     },
     changeZoom: (step: number) => moveTo(step * 0.75),
-    center: (coordinate: MapCoordinate) => moveTo(0, project(coordinate), true),
+    center: (coordinate: MapCoordinate) => moveTo(5, project(coordinate), true),
     focus: (coordinate: MapCoordinate) => moveTo(2.5, project(coordinate)),
     canZoomIn: frame.snapshot.zoom < maxZoom,
     canZoomOut: frame.snapshot.zoom > minZoom,

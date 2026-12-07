@@ -4,7 +4,7 @@ import { Stack } from 'expo-router';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
-import { View } from 'react-native';
+import { Image, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { CitizenProvider } from '@/features/citizen/session';
 import { StationFeedProvider } from '@/features/citizen/station-feed';
@@ -23,7 +23,11 @@ export default function RootLayout() {
     if (loaded || error) void SplashScreen.hideAsync().catch(() => undefined);
   }, [loaded, error]);
 
-  if (!loaded && !error) return <View style={{ flex: 1, backgroundColor: color.bg }} />;
+  if (!loaded && !error) return (
+    <View style={styles.splash}>
+      <Image source={require('@/assets/citizen/moduta-github.png')} style={styles.splashLogo} resizeMode="contain" />
+    </View>
+  );
   return (
     <CitizenProvider>
       <StationFeedProvider>
@@ -42,3 +46,8 @@ export default function RootLayout() {
     </CitizenProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  splash: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#086454' },
+  splashLogo: { width: 144, height: 144, borderRadius: 32 },
+});

@@ -73,6 +73,7 @@ export function Rental({ id }: { id?: string }) {
   const [cardId, selectCard] = useState<string>();
   const card = selectedCard(state, cardId);
   const due = arrearsTotal(state);
+  const [showSimulation, setShowSimulation] = useState(false);
   const [outcome, setOutcome] = useState<'success' | 'failure' | 'timeout'>('success');
   const available = state.passes.filter((pass) => usableForBike(pass));
   const pass = available.find((item) => item.id === passId) ?? available[0];
@@ -93,11 +94,14 @@ export function Rental({ id }: { id?: string }) {
         <Card>
           <TextLine kind="heading">사용할 이용권</TextLine>
           {available.map((item) => <Button key={item.id} title={(item.id === pass.id ? '✓ ' : '') + (passProduct(item)?.name ?? '이용권')} secondary onPress={() => selectPass(item.id)} />)}
-          <TextLine kind="muted">체험용 잠금 해제 응답</TextLine>
-          <View style={styles.segment}>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: showSimulation }}
+            style={styles.simulationToggle} onPress={() => setShowSimulation((visible) => !visible)}>
+            <TextLine kind="muted">{outcome === 'success' ? '체험 설정' : outcome === 'failure' ? '체험 설정 · 실패 선택됨' : '체험 설정 · 시간 초과 선택됨'}</TextLine>
+          </Pressable>
+          {showSimulation ? <View style={styles.segment}>
             {(['success', 'failure', 'timeout'] as const).map((mode, index) => <Pressable accessibilityRole="button" accessibilityState={{ selected: mode === outcome }} key={mode} onPress={() => setOutcome(mode)}
               style={[styles.segmentItem, mode === outcome && styles.segmentActive]}><Copy style={styles.segmentText}>{['성공', '실패', '시간 초과'][index]}</Copy></Pressable>)}
-          </View>
+          </View> : null}
         </Card>}
       {!due && pass ? <PaymentCardPicker title="초과 요금 결제 카드" card={card} onSelect={selectCard}
         onAdd={() => openCardRegistration('rental', id)}
@@ -144,7 +148,7 @@ export function RideScreen() {
   const now = useClock();
   const ride = state.ride;
   if (!ride) return <Page title="진행 중인 이용이 없어요"><HomeButton /></Page>;
-  const { elapsedMs, overdue, timeSeconds } = rideTiming(ride, now);
+  const { elapsedMs, overdue } = rideTiming(ride, now);
   const warningText = overdue && styles.heroWarningText;
   return (
     <Page title="이용 중" subtitle={'자전거 ' + ride.bike + ' · 한빛시'}>
@@ -153,10 +157,10 @@ export function RideScreen() {
           {overdue ? <Copy style={styles.heroWarningMark}>!</Copy> : <Icon name="clock" tint="white" size={28} />}
         </View>
         <Copy accessibilityLiveRegion="polite" style={[styles.heroLabel, warningText]}>
-          {overdue ? '연체 시간' : '남은 이용 시간'}
+          {overdue ? '누적 이용 시간 · 대여 시간 초과' : '누적 이용 시간'}
         </Copy>
-        <Copy style={[styles.heroTime, warningText]}>{formatRideTime(timeSeconds)}</Copy>
-        <Copy style={[styles.heroLabel, warningText]}>이용 경과 {Math.floor(elapsedMs / 60_000)}분</Copy>
+        <Copy style={[styles.heroTime, warningText]}>{formatRideTime(Math.floor(elapsedMs / 1_000))}</Copy>
+        {overdue ? <Copy style={[styles.heroLabel, warningText]}>연체 경과 {Math.floor((elapsedMs - ride.minutes * 60_000) / 60_000)}분</Copy> : null}
         {ride.temp ? <Copy style={[styles.heroNote, warningText]}>임시잠금 중에도 이용 시간이 계속돼요.</Copy> : null}
         {overdue ? <Copy style={[styles.heroNote, warningText]}>
           {ride.temp ? '임시잠금을 해제하고 반납해 주세요.' : '가까운 등록 대여소에 반납해 주세요.'}
@@ -268,6 +272,7 @@ export function Result({ id }: { id?: string }) {
 const styles = StyleSheet.create({
   scanner: { height: 256, borderRadius: 22, overflow: 'hidden', backgroundColor: '#122E28', justifyContent: 'center', alignItems: 'center' },
   scannerFrame: { width: 155, height: 155, borderWidth: 2, borderColor: '#BDE2C9', borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
+  simulationToggle: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
   segment: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   segmentItem: { minHeight: 46, borderRadius: 12, borderWidth: 1, borderColor: color.line, paddingHorizontal: 11, alignItems: 'center', justifyContent: 'center' },
   segmentActive: { backgroundColor: color.soft, borderColor: color.accent },

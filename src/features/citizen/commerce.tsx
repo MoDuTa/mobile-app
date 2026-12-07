@@ -28,7 +28,7 @@ export function PassesHome() {
   const demo = matches.find((service) => service.id === bikeTenant);
 
   return (
-    <Page title="이용권" subtitle="도시별 자전거 서비스와 이용 요금을 비교해 보세요." tab>
+    <Page title="이용권" tab>
       <MenuRow title="내 이용권" icon="wallet" onPress={() => open('passes-owned')} />
       <Field label="도시 또는 서비스 검색" placeholder="예: 서울, 따릉이, 누비자" value={query}
         onChangeText={setQuery} returnKeyType="search" autoCorrect={false} />
@@ -160,6 +160,7 @@ export function Checkout({ id, bike }: { id?: string; bike?: string }) {
   const { state, change } = useCitizen();
   const payment = state.payments.find((item) => item.id === id);
   const [failure, setFailure] = useState(false);
+  const [showSimulation, setShowSimulation] = useState(false);
   const [cardId, setCardId] = useState<string>();
   if (!payment) return <Page title="결제 정보를 찾을 수 없어요" />;
   if (payment.status !== 'pending') return <PaymentResult id={id} bike={bike} />;
@@ -171,6 +172,8 @@ export function Checkout({ id, bike }: { id?: string; bike?: string }) {
   const service = cityServiceFor(paymentTenant(payment));
   const addCard = () => openCardRegistration('checkout', payment.id, bike);
   const pointsUnavailable = payment.points > available;
+  const canRemovePoints = payment.points === max && max > 0;
+  const pointsActionDisabled = max === 0 && payment.points === 0;
 
   function submit(cancel: boolean) {
     if (!payment) return;
@@ -184,27 +187,61 @@ export function Checkout({ id, bike }: { id?: string; bike?: string }) {
   }
 
   return (
-    <Page title="결제 확인" subtitle="모두타 페이 · 체험 결제"
-      footer={<><Button title={!card ? '카드 등록' : amount === 0 ? '마일리지로 결제' : won(amount) + ' 결제'} icon="wallet"
-        disabled={!!card && pointsUnavailable} onPress={card ? () => submit(false) : addCard} />
-        <Button title="결제 취소" secondary onPress={() => submit(true)} /></>}>
-      <Card>
+    <Page title="결제 확인"
+      footer={
+        <>
+          <View style={styles.checkoutTotal}>
+            <Copy style={styles.checkoutTotalLabel}>최종 결제 금액</Copy>
+            <Copy style={styles.checkoutTotalValue}>{won(amount)}</Copy>
+          </View>
+          <Button title={!card ? '카드 등록' : amount === 0 ? '마일리지로 결제' : won(amount) + ' 결제'}
+            disabled={!!card && pointsUnavailable} onPress={card ? () => submit(false) : addCard} />
+          <TouchableOpacity accessibilityRole="button" style={[styles.checkoutAction, styles.checkoutCancel]} onPress={() => submit(true)}>
+            <Copy style={styles.checkoutSubtle}>결제 취소</Copy>
+          </TouchableOpacity>
+        </>
+      }>
+      <View style={styles.checkoutSection}>
         <TextLine kind="heading">{paymentName(payment)}</TextLine>
-        {service ? <InfoRow label="자전거 서비스" value={service.city + ' · ' + service.name} /> : null}
+        {service ? <TextLine kind="muted">{service.city + ' · ' + service.name}</TextLine> : null}
         <InfoRow label="상품 금액" value={won(payment.amount)} />
+        <TextLine kind="muted">체험 결제이며 실제로 청구되지 않아요.</TextLine>
+      </View>
+      {card ? (
+        <PaymentCardPicker layout="section" title="결제 카드" card={card} onSelect={setCardId} onAdd={addCard}
+          description={amount === 0 ? '카드 청구액은 0원이에요.' : undefined} />
+      ) : (
+        <View style={styles.checkoutSection}>
+          <TextLine kind="heading">결제 카드</TextLine>
+          <TextLine kind="muted">카드를 등록한 뒤 이 주문으로 돌아올 수 있어요.</TextLine>
+        </View>
+      )}
+      <View style={styles.checkoutSection}>
+        <TextLine kind="heading">마일리지</TextLine>
         <InfoRow label="보유 마일리지" value={available.toLocaleString('ko-KR') + 'P'} />
         <Field label="사용할 마일리지" placeholder="0" keyboardType="number-pad"
           value={payment.points ? String(payment.points) : ''}
           onChangeText={(text) => change((value) => setOrderMileage(value, payment.id, Number(text.replace(/[^0-9]/g, ''))))} />
         {pointsUnavailable ? <TextLine kind="danger">사용 가능한 마일리지가 바뀌었어요. 금액을 다시 적용해 주세요.</TextLine> : null}
-        <Button secondary title={payment.points === max && max > 0 ? '마일리지 사용 안 함' : '마일리지 최대 적용'} disabled={!max && !payment.points}
-          onPress={() => change((value) => setOrderMileage(value, payment.id, payment.points === max ? 0 : max))} />
-      </Card>
-      {card ? <PaymentCardPicker title="결제 카드" card={card} onSelect={setCardId} onAdd={addCard}
-        description={amount === 0 ? '전액 마일리지로 결제하며 카드에서 청구되는 금액은 0원이에요.' : undefined} />
-        : <Empty title="등록한 카드가 없어요" description="카드를 등록한 뒤 이 주문으로 돌아올 수 있어요." />}
-      <Card><TextLine kind="muted">결제할 금액</TextLine><TextLine kind="amount">{won(amount)}</TextLine></Card>
-      {amount > 0 ? <Button secondary title={failure ? '승인 성공 응답으로 변경' : '카드 승인 실패 체험'} onPress={() => setFailure(!failure)} /> : null}
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{ disabled: pointsActionDisabled }}
+          style={styles.checkoutAction} disabled={pointsActionDisabled}
+          onPress={() => change((value) => setOrderMileage(value, payment.id, canRemovePoints ? 0 : max))}>
+          <Copy style={pointsActionDisabled ? styles.checkoutSubtle : styles.checkoutLink}>
+            {canRemovePoints ? '마일리지 사용 안 함' : '마일리지 최대 적용'}
+          </Copy>
+        </TouchableOpacity>
+      </View>
+      {amount > 0 ? (
+        <View>
+          <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: showSimulation }} style={styles.checkoutAction}
+            onPress={() => setShowSimulation((visible) => !visible)}>
+            <Copy style={styles.checkoutSubtle}>{failure ? '체험 설정 · 승인 실패 선택됨' : '체험 설정'}</Copy>
+          </TouchableOpacity>
+          {showSimulation ? (
+            <Button secondary title={failure ? '승인 성공으로 변경' : '카드 승인 실패 체험'} onPress={() => setFailure((enabled) => !enabled)} />
+          ) : null}
+        </View>
+      ) : null}
     </Page>
   );
 }
@@ -350,14 +387,22 @@ export function Arrears({ bike }: { bike?: string }) {
 
 const styles = StyleSheet.create({
   list: { gap: 8 },
+  checkoutSection: { gap: 8, paddingBottom: 15, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.line },
+  checkoutAction: { alignSelf: 'flex-start', justifyContent: 'center', minHeight: 44, paddingVertical: 6 },
+  checkoutCancel: { alignSelf: 'stretch', alignItems: 'center' },
+  checkoutLink: { ...type.label, color: color.accent },
+  checkoutSubtle: { ...type.label, color: color.muted },
+  checkoutTotal: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: 12, rowGap: 2 },
+  checkoutTotalLabel: { ...type.label, color: color.muted },
+  checkoutTotalValue: { ...type.amount, fontSize: 26, lineHeight: 34, flexShrink: 1, color: color.ink },
   filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  filter: { minHeight: 44, maxWidth: '100%', borderWidth: 1, borderColor: color.line, borderRadius: 22, backgroundColor: color.white, justifyContent: 'center', paddingVertical: 7, paddingHorizontal: 12 },
+  filter: { minHeight: 44, maxWidth: '100%', borderWidth: 1, borderColor: color.line, borderRadius: 10, backgroundColor: color.white, justifyContent: 'center', paddingVertical: 7, paddingHorizontal: 12 },
   ownedFilter: { minWidth: 44, paddingHorizontal: 9 },
   filterActive: { backgroundColor: color.soft, borderColor: color.accent },
   filterText: { ...type.label, color: color.muted, textAlign: 'center' },
   filterTextActive: { color: color.accent },
   sourceLink: { ...type.action, color: color.accent, textAlign: 'center', textDecorationLine: 'underline', padding: 12 },
-  hero: { backgroundColor: color.accent, borderRadius: 22, padding: 19, gap: 14, flexDirection: 'row', alignItems: 'center' },
+  hero: { backgroundColor: color.accent, borderRadius: 12, padding: 19, gap: 14, flexDirection: 'row', alignItems: 'center' },
   heroIcon: { width: 50, height: 50, borderRadius: 16, backgroundColor: '#FFFFFF22', alignItems: 'center', justifyContent: 'center' },
   heroContent: { flex: 1, minWidth: 0, gap: 5 },
   heroTitle: { ...type.heading, color: 'white' },

@@ -66,7 +66,7 @@ export function Report({ id }: { id?: string }) {
 
   if (!contextual && !category) {
     return (
-      <Page title="신고하기" subtitle="어떤 문제가 있었나요?">
+      <Page title="신고하기">
         {state.ride ? <MenuRow title="반납 확인이 안 돼요" detail="현재 이용 중인 자전거의 반납 문제" icon="clock" onPress={() => open('report', 'return')} /> : null}
         {failedUnlock ? <MenuRow title="잠금 해제에 실패했어요" detail="마지막 잠금 해제 요청의 문제" icon="lock" onPress={() => open('report', 'unlock')} /> : null}
         {categories.map((item) => <MenuRow key={item.id} title={item.title} detail={item.detail} icon={item.icon} onPress={() => open('report', item.id)} />)}

@@ -64,16 +64,16 @@ export function Page({ title, subtitle, children, tab = false, footer }: { title
   );
 }
 
-export function Button({ title, onPress, icon, secondary = false, disabled = false, busy = false }: {
-  title: string; onPress: () => void; icon?: IconName; secondary?: boolean; disabled?: boolean; busy?: boolean;
+export function Button({ title, onPress, icon, secondary = false, danger = false, disabled = false, busy = false }: {
+  title: string; onPress: () => void; icon?: IconName; secondary?: boolean; danger?: boolean; disabled?: boolean; busy?: boolean;
 }) {
   const tint = secondary ? color.accent : color.white;
   return (
     <TouchableOpacity activeOpacity={0.77} accessibilityRole="button" accessibilityState={{ disabled: disabled || busy, busy }}
       disabled={disabled || busy} onPress={onPress}
-      style={[styles.button, secondary && styles.secondary, (disabled || busy) && styles.disabled]}>
+      style={[styles.button, danger && styles.dangerButton, secondary && styles.secondary, (disabled || busy) && styles.disabled]}>
       {busy ? <ActivityIndicator color={tint} /> : icon ? <Icon name={icon} tint={tint} /> : null}
-      <Copy style={[styles.buttonLabel, { color: tint }]}>{title}</Copy>
+      <Copy numberOfLines={1} ellipsizeMode="clip" maxFontSizeMultiplier={1.2} style={[styles.buttonLabel, { color: tint }]}>{title}</Copy>
     </TouchableOpacity>
   );
 }
@@ -101,11 +101,23 @@ export function InfoRow({ label, value }: { label: string; value: string }) {
   return <View style={[styles.infoRow, stacked && styles.infoStack]}><Copy style={styles.infoLabel}>{label}</Copy><Copy style={[styles.infoValue, stacked && styles.infoStackValue]}>{value}</Copy></View>;
 }
 
-export function MenuRow({ title, detail, icon, onPress }: { title: string; detail?: string; icon: IconName; onPress: () => void }) {
+export function MenuRow({ title, detail, value, icon, onPress, variant = 'list' }: {
+  title: string;
+  detail?: string;
+  value?: string;
+  icon: IconName;
+  onPress: () => void;
+  variant?: 'card' | 'list';
+}) {
+  const list = variant === 'list';
   return (
-    <TouchableOpacity activeOpacity={0.77} accessibilityRole="button" onPress={onPress} style={styles.menu}>
-      <View style={styles.menuIcon}><Icon name={icon} size={20} /></View>
-      <View style={styles.menuCopy}><Copy style={styles.menuTitle}>{title}</Copy>{detail ? <Copy style={styles.muted}>{detail}</Copy> : null}</View>
+    <TouchableOpacity activeOpacity={0.77} accessibilityRole="button" onPress={onPress} style={[styles.menu, list && styles.menuList]}>
+      <View style={[styles.menuIcon, list && styles.menuListIcon]}><Icon name={icon} size={20} tint={list ? color.muted : color.accent} /></View>
+      <View style={styles.menuCopy}>
+        <Copy style={[styles.menuTitle, list && styles.menuListTitle]}>{title}</Copy>
+        {detail ? <Copy style={styles.muted}>{detail}</Copy> : null}
+      </View>
+      {value ? <Copy style={styles.menuValue}>{value}</Copy> : null}
       <View pointerEvents="none" accessible={false} style={styles.menuArrow}>
         <Icon name="arrow" size={16} tint={color.muted} />
       </View>
@@ -125,7 +137,7 @@ export const won = (value: number) => value.toLocaleString('ko-KR') + '원';
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: color.bg },
-  content: { width: '100%', maxWidth: 620, alignSelf: 'center', padding: 20, paddingBottom: 32, gap: 16 },
+  content: { width: '100%', maxWidth: 620, alignSelf: 'center', padding: 20, paddingBottom: 28, gap: 14 },
   intro: { gap: 5, marginBottom: 4 },
   footer: { width: '100%', maxWidth: 620, alignSelf: 'center', padding: 16, gap: 9, borderTopWidth: 1, borderColor: color.line, backgroundColor: color.bg },
   text: { color: color.ink },
@@ -135,16 +147,17 @@ const styles = StyleSheet.create({
   muted: { ...type.caption, color: color.muted },
   amount: { ...type.amount },
   danger: { ...type.label, color: color.danger },
-  button: { minHeight: 53, paddingHorizontal: 18, paddingVertical: 13, borderRadius: 15, backgroundColor: color.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 },
+  button: { minHeight: 53, paddingHorizontal: 18, paddingVertical: 13, borderRadius: 12, backgroundColor: color.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 },
   buttonLabel: { ...type.action, textAlign: 'center', flexShrink: 1, minWidth: 0 },
   secondary: { backgroundColor: color.white, borderWidth: 1, borderColor: color.line },
+  dangerButton: { backgroundColor: color.danger },
   disabled: { opacity: 0.48 },
-  card: { padding: 17, gap: 9, borderRadius: 20, borderWidth: 1, borderColor: color.line, backgroundColor: color.white },
+  card: { paddingVertical: 12, gap: 9, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.line },
   fieldGroup: { gap: 6 },
   fieldLabel: { ...type.label, color: color.ink },
   field: { minHeight: 51, borderWidth: 1, borderColor: color.line, borderRadius: 13, backgroundColor: color.white, paddingHorizontal: 14, paddingVertical: 11, ...type.body, color: color.ink },
   multiline: { minHeight: 104, textAlignVertical: 'top' },
-  chip: { alignSelf: 'flex-start', maxWidth: '100%', borderRadius: 16, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: color.soft },
+  chip: { alignSelf: 'flex-start', maxWidth: '100%', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4, backgroundColor: color.soft },
   chipText: { ...type.label, color: color.accent, fontSize: 12, lineHeight: 18 },
   infoRow: { flexDirection: 'row', alignItems: 'baseline', gap: 10, justifyContent: 'space-between', paddingVertical: 5 },
   infoLabel: { ...type.caption, color: color.muted, fontSize: 14, lineHeight: 21, flexShrink: 1 },
@@ -152,7 +165,11 @@ const styles = StyleSheet.create({
   infoStackValue: { textAlign: 'left' },
   infoValue: { ...type.label, color: color.ink, textAlign: 'right', flexShrink: 1, minWidth: 0 },
   menu: { backgroundColor: color.white, borderRadius: 17, borderColor: color.line, borderWidth: 1, minHeight: 58, padding: 11, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  menuList: { minHeight: 54, paddingHorizontal: 0, paddingVertical: 10, gap: 10, borderWidth: 0, borderBottomWidth: StyleSheet.hairlineWidth, borderRadius: 0, backgroundColor: 'transparent' },
   menuIcon: { width: 38, height: 38, flexShrink: 0, borderRadius: 13, backgroundColor: color.soft, alignItems: 'center', justifyContent: 'center' },
+  menuListIcon: { width: 26, height: 26, backgroundColor: 'transparent' },
+  menuListTitle: { ...type.body },
+  menuValue: { ...type.label, color: color.ink, maxWidth: '42%', flexShrink: 1, textAlign: 'right' },
   menuCopy: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, gap: 2 },
   menuArrow: { width: 22, flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
   chevronSlot: { flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
