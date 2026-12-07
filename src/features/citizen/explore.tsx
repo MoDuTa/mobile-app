@@ -54,7 +54,7 @@ export function MapHome() {
   const rideTime = rideMinutes + ':' + rideSeconds.toString().padStart(2, '0');
   const rideOverdue = !!state.ride && rideElapsed > state.ride.minutes * 60_000;
   const action: { label: string; icon: IconName; screen: Screen } = state.ride
-    ? { label: rideOverdue ? '연체 중 · ' + rideTime : '대여 중 · ' + rideTime, icon: 'clock', screen: 'ride' }
+    ? { label: rideOverdue ? '대여 시간 초과 · ' + rideTime : '대여 중 · ' + rideTime, icon: 'clock', screen: 'ride' }
     : state.unlock && state.member
       ? { label: '잠금 해제 상태 보기', icon: 'lock', screen: 'unlock' }
       : { label: '자전거 QR 대여', icon: 'scan', screen: arrearsTotal(state) > 0 ? 'arrears' : 'scan' };
@@ -209,7 +209,7 @@ export function MapHome() {
             </View> : null}
           </StationPeek>
           <View style={styles.rentAction}>
-            <Button disabled={!ready} icon={action.icon} title={action.label} onPress={() => open(action.screen)} />
+            <Button disabled={!ready} danger={rideOverdue} icon={action.icon} title={action.label} onPress={() => open(action.screen)} />
           </View>
           <View pointerEvents="box-none" style={styles.mapAttribution}>
             <View style={styles.mapSource}><Copy style={styles.sourceText}>체험 대여소</Copy></View>

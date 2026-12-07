@@ -64,14 +64,14 @@ export function Page({ title, subtitle, children, tab = false, footer }: { title
   );
 }
 
-export function Button({ title, onPress, icon, secondary = false, disabled = false, busy = false }: {
-  title: string; onPress: () => void; icon?: IconName; secondary?: boolean; disabled?: boolean; busy?: boolean;
+export function Button({ title, onPress, icon, secondary = false, danger = false, disabled = false, busy = false }: {
+  title: string; onPress: () => void; icon?: IconName; secondary?: boolean; danger?: boolean; disabled?: boolean; busy?: boolean;
 }) {
   const tint = secondary ? color.accent : color.white;
   return (
     <TouchableOpacity activeOpacity={0.77} accessibilityRole="button" accessibilityState={{ disabled: disabled || busy, busy }}
       disabled={disabled || busy} onPress={onPress}
-      style={[styles.button, secondary && styles.secondary, (disabled || busy) && styles.disabled]}>
+      style={[styles.button, danger && styles.dangerButton, secondary && styles.secondary, (disabled || busy) && styles.disabled]}>
       {busy ? <ActivityIndicator color={tint} /> : icon ? <Icon name={icon} tint={tint} /> : null}
       <Copy numberOfLines={1} ellipsizeMode="clip" maxFontSizeMultiplier={1.2} style={[styles.buttonLabel, { color: tint }]}>{title}</Copy>
     </TouchableOpacity>
@@ -150,6 +150,7 @@ const styles = StyleSheet.create({
   button: { minHeight: 53, paddingHorizontal: 18, paddingVertical: 13, borderRadius: 12, backgroundColor: color.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 },
   buttonLabel: { ...type.action, textAlign: 'center', flexShrink: 1, minWidth: 0 },
   secondary: { backgroundColor: color.white, borderWidth: 1, borderColor: color.line },
+  dangerButton: { backgroundColor: color.danger },
   disabled: { opacity: 0.48 },
   card: { paddingVertical: 12, gap: 9, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.line },
   fieldGroup: { gap: 6 },

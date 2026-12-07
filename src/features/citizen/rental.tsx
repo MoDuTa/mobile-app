@@ -157,7 +157,7 @@ export function RideScreen() {
           {overdue ? <Copy style={styles.heroWarningMark}>!</Copy> : <Icon name="clock" tint="white" size={28} />}
         </View>
         <Copy accessibilityLiveRegion="polite" style={[styles.heroLabel, warningText]}>
-          {overdue ? '누적 이용 시간 · 연체 중' : '누적 이용 시간'}
+          {overdue ? '누적 이용 시간 · 대여 시간 초과' : '누적 이용 시간'}
         </Copy>
         <Copy style={[styles.heroTime, warningText]}>{formatRideTime(Math.floor(elapsedMs / 1_000))}</Copy>
         {overdue ? <Copy style={[styles.heroLabel, warningText]}>연체 경과 {Math.floor((elapsedMs - ride.minutes * 60_000) / 60_000)}분</Copy> : null}
