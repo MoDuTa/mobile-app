@@ -148,7 +148,7 @@ export function RideScreen() {
   const now = useClock();
   const ride = state.ride;
   if (!ride) return <Page title="진행 중인 이용이 없어요"><HomeButton /></Page>;
-  const { elapsedMs, overdue, timeSeconds } = rideTiming(ride, now);
+  const { elapsedMs, overdue } = rideTiming(ride, now);
   const warningText = overdue && styles.heroWarningText;
   return (
     <Page title="이용 중" subtitle={'자전거 ' + ride.bike + ' · 한빛시'}>
@@ -157,10 +157,10 @@ export function RideScreen() {
           {overdue ? <Copy style={styles.heroWarningMark}>!</Copy> : <Icon name="clock" tint="white" size={28} />}
         </View>
         <Copy accessibilityLiveRegion="polite" style={[styles.heroLabel, warningText]}>
-          {overdue ? '연체 시간' : '남은 이용 시간'}
+          {overdue ? '누적 이용 시간 · 연체 중' : '누적 이용 시간'}
         </Copy>
-        <Copy style={[styles.heroTime, warningText]}>{formatRideTime(timeSeconds)}</Copy>
-        <Copy style={[styles.heroLabel, warningText]}>이용 경과 {Math.floor(elapsedMs / 60_000)}분</Copy>
+        <Copy style={[styles.heroTime, warningText]}>{formatRideTime(Math.floor(elapsedMs / 1_000))}</Copy>
+        {overdue ? <Copy style={[styles.heroLabel, warningText]}>연체 경과 {Math.floor((elapsedMs - ride.minutes * 60_000) / 60_000)}분</Copy> : null}
         {ride.temp ? <Copy style={[styles.heroNote, warningText]}>임시잠금 중에도 이용 시간이 계속돼요.</Copy> : null}
         {overdue ? <Copy style={[styles.heroNote, warningText]}>
           {ride.temp ? '임시잠금을 해제하고 반납해 주세요.' : '가까운 등록 대여소에 반납해 주세요.'}

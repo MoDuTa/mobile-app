@@ -73,7 +73,7 @@ export function Button({ title, onPress, icon, secondary = false, disabled = fal
       disabled={disabled || busy} onPress={onPress}
       style={[styles.button, secondary && styles.secondary, (disabled || busy) && styles.disabled]}>
       {busy ? <ActivityIndicator color={tint} /> : icon ? <Icon name={icon} tint={tint} /> : null}
-      <Copy style={[styles.buttonLabel, { color: tint }]}>{title}</Copy>
+      <Copy numberOfLines={1} ellipsizeMode="clip" maxFontSizeMultiplier={1.2} style={[styles.buttonLabel, { color: tint }]}>{title}</Copy>
     </TouchableOpacity>
   );
 }
