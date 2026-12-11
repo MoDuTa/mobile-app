@@ -14,7 +14,10 @@ export type MapTile = { key: string; left: number; top: number };
 export type TileLayer = { level: number; tiles: MapTile[] };
 
 export const seoulCenter = { latitude: 37.5508, longitude: 126.977 };
-const minZoom = 9;
+export const koreaCenter = { latitude: 36.28, longitude: 128.02 };
+export const nationalZoomThreshold = 9.2;
+export const nationalOverviewZoom = 6.45;
+const minZoom = 6.0;
 const maxZoom = 18;
 export const tileSize = 256;
 const initialViewport = { width: 0, height: 0 };
@@ -29,9 +32,9 @@ export function project({ latitude, longitude }: MapCoordinate): Point {
   return { x: (longitude + 180) / 360, y: 0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI) };
 }
 
-const defaultCamera = { ...project(seoulCenter), zoom: 10 };
-const northwest = project({ latitude: 37.85, longitude: 126.48 });
-const southeast = project({ latitude: 37.22, longitude: 127.51 });
+const defaultCamera = { ...project(seoulCenter), zoom: 11.2 };
+const northwest = project({ latitude: 39.2, longitude: 124.2 });
+const southeast = project({ latitude: 32.8, longitude: 131.5 });
 
 function worldSize(zoom: number) {
   'worklet';
@@ -40,12 +43,10 @@ function worldSize(zoom: number) {
 
 function boundPan(camera: Camera, start: Point, regionCenter: Point): Camera {
   'worklet';
-  const shiftX = regionCenter.x - defaultCamera.x;
-  const shiftY = regionCenter.y - defaultCamera.y;
   return {
     ...camera,
-    x: clamp(camera.x, Math.min(northwest.x + shiftX, start.x), Math.max(southeast.x + shiftX, start.x)),
-    y: clamp(camera.y, Math.min(northwest.y + shiftY, start.y), Math.max(southeast.y + shiftY, start.y)),
+    x: clamp(camera.x, Math.min(northwest.x, regionCenter.x - 0.01, start.x), Math.max(southeast.x, regionCenter.x + 0.01, start.x)),
+    y: clamp(camera.y, Math.min(northwest.y, regionCenter.y - 0.01, start.y), Math.max(southeast.y, regionCenter.y + 0.01, start.y)),
   };
 }
 
@@ -248,20 +249,21 @@ export function useMapCamera(reducedMotion: boolean) {
   });
   const gesture = useSimultaneousGestures(pan, pinch);
 
-  const moveTo = (zoomStep: number, center?: Point, recenterRegion = false) => {
-    scheduleOnUI((step: number, point: Point | undefined, reduce: boolean, recenter: boolean) => {
+  const moveTo = (zoomStep: number, center?: Point, recenterRegion = false, absoluteZoom?: number) => {
+    scheduleOnUI((step: number, point: Point | undefined, reduce: boolean, recenter: boolean, targetZoom: number | undefined) => {
       'worklet';
       const current = live.get();
       const pending = target.get();
       const sameCenter = pending?.x === current.x && pending?.y === current.y;
       const fromZoom = point || sameCenter ? pending?.zoom ?? current.zoom : current.zoom;
-      const next = { ...(point ?? current), zoom: clamp(fromZoom + step, minZoom, maxZoom) };
+      const desiredZoom = targetZoom !== undefined ? targetZoom : fromZoom + step;
+      const next = { ...(point ?? current), zoom: clamp(desiredZoom, minZoom, maxZoom) };
       let jump = false;
       if (recenter && point) {
         regionCenter.set(point);
         const offset = screenOffset(point, current);
         const { width, height } = viewportOnUI.get();
-        jump = Math.abs(offset.x) > width || Math.abs(offset.y) > height;
+        jump = Math.abs(offset.x) > width * 2 || Math.abs(offset.y) > height * 2;
       }
       cancelAnimation(live);
       if (reduce || jump) {
@@ -270,10 +272,10 @@ export function useMapCamera(reducedMotion: boolean) {
         return;
       }
       target.set(next);
-      live.set(withTiming(next, { duration: 220, easing: Easing.out(Easing.cubic) }, (finished) => {
+      live.set(withTiming(next, { duration: 280, easing: Easing.out(Easing.cubic) }, (finished) => {
         if (finished) target.set(null);
       }));
-    }, zoomStep, center, reducedMotion, recenterRegion);
+    }, zoomStep, center, reducedMotion, recenterRegion, absoluteZoom);
   };
 
   const tiles = useMemo(() => visibleTiles(frame.snapshot, viewport, frame.snapshot.level), [frame.snapshot, viewport]);
@@ -289,9 +291,12 @@ export function useMapCamera(reducedMotion: boolean) {
       viewportOnUI.set({ width, height });
       setViewport((old) => old.width === width && old.height === height ? old : { width, height });
     },
-    changeZoom: (step: number) => moveTo(step * 0.75),
-    center: (coordinate: MapCoordinate) => moveTo(5, project(coordinate), true),
-    focus: (coordinate: MapCoordinate) => moveTo(2.5, project(coordinate)),
+    changeZoom: (step: number) => moveTo(step * 0.95),
+    center: (coordinate: MapCoordinate) => moveTo(0, project(coordinate), true, 13.5),
+    focus: (coordinate: MapCoordinate) => moveTo(2.2, project(coordinate)),
+    showRegion: (coordinate: MapCoordinate, zoom = 12) => moveTo(0, project(coordinate), false, zoom),
+    showNation: () => moveTo(0, project(koreaCenter), false, nationalOverviewZoom),
+    zoom: frame.snapshot.zoom,
     canZoomIn: frame.snapshot.zoom < maxZoom,
     canZoomOut: frame.snapshot.zoom > minZoom,
     level: frame.snapshot.level,
@@ -304,7 +309,7 @@ export function useMapCamera(reducedMotion: boolean) {
       const left = viewport.width / 2 + x;
       const top = viewport.height / 2 + y;
       // Keep near-edge pins mounted while the camera moves between snapshots.
-      const visible = viewport.width > 0 && left > -64 && top > -64 && left < viewport.width + 64 && top < viewport.height + 64;
+      const visible = viewport.width > 0 && left > -96 && top > -96 && left < viewport.width + 96 && top < viewport.height + 96;
       return { left, top, visible };
     },
   };

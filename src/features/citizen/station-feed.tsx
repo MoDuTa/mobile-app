@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { stations, type Station } from './data';
 
-type MileageRule = { action: 'rent' | 'return'; points: number; enabled: boolean };
+export type MileageRule = { action: 'rent' | 'return'; points: number; enabled: boolean };
 export type LiveStation = Station & { mileage?: readonly MileageRule[] };
 
 export type StationSnapshot = {
@@ -12,17 +12,73 @@ export type StationSnapshot = {
 
 type Subscribe = (receive: (snapshot: StationSnapshot) => void) => () => void;
 
-type MileageRefresh =
+export type MileageRefresh =
   | { status: 'checking' | 'refreshing' }
   | { status: 'ready'; remainingSeconds: number };
 
 const refreshInterval = 15 * 60_000;
 const snapshotMaxAge = 90_000;
 
-const demoMileage: readonly Partial<Record<string, readonly MileageRule[]>>[] = [
-  { central: [{ action: 'rent', points: 300, enabled: true }], forest: [{ action: 'return', points: 500, enabled: true }] },
-  { gallery: [{ action: 'rent', points: 200, enabled: true }], forest: [{ action: 'return', points: 300, enabled: true }] },
-];
+const balancedNeutralStations = new Set([
+  'seoul-gongdeok',
+  'seoul-bulgwang',
+  'seoul-gyodae',
+  'daejeon-seodaejeon',
+  'suncheon-lake',
+  'wonju-hangji',
+]);
+
+function stationHash(id: string) {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) % 997;
+  return hash;
+}
+
+// A station rewards either renting (surplus) or returning (deficit) at a time, never both simultaneously.
+function rulesForStation(station: Station, period: number): readonly MileageRule[] | undefined {
+  if (station.stale || station.bikes === null) return undefined;
+
+  const alt = (period + stationHash(station.id)) % 2 === 1;
+  const bikes = station.bikes;
+
+  if (station.id === 'forest') {
+    return [{ action: 'return', points: alt ? 350 : 500, enabled: true }];
+  }
+  if (station.id === 'square') {
+    return [{ action: 'return', points: alt ? 300 : 400, enabled: true }];
+  }
+  if (station.id === 'central') {
+    return [{ action: 'rent', points: alt ? 250 : 300, enabled: true }];
+  }
+  if (station.id === 'seoul-gangnam' || station.id === 'daejeon-station') {
+    return [{ action: 'return', points: alt ? 350 : 400, enabled: true }];
+  }
+
+  // Surplus stations -> reward renting bikes out
+  if (bikes >= 17) {
+    return [{ action: 'rent', points: alt ? 250 : 300, enabled: true }];
+  }
+  if (bikes >= 11) {
+    return [{ action: 'rent', points: alt ? 150 : 200, enabled: true }];
+  }
+
+  // Deficit stations -> reward returning bikes in
+  if (bikes <= 2) {
+    return [{ action: 'return', points: alt ? 250 : 300, enabled: true }];
+  }
+  if (bikes <= 4) {
+    return [{ action: 'return', points: alt ? 150 : 200, enabled: true }];
+  }
+
+  // Balanced stock (5~10 bikes): either no bonus or a single mild directional incentive
+  if (balancedNeutralStations.has(station.id)) {
+    return [];
+  }
+
+  return bikes >= 8
+    ? [{ action: 'rent', points: 100, enabled: true }]
+    : [{ action: 'return', points: 100, enabled: true }];
+}
 
 function subscribeToDemoStations(receive: Parameters<Subscribe>[0]) {
   const epoch = Date.now();
@@ -33,8 +89,11 @@ function subscribeToDemoStations(receive: Parameters<Subscribe>[0]) {
     const serverTime = epoch + performance.now() - startedAt;
     const period = Math.floor(serverTime / refreshInterval);
     const mileageRefreshAt = (period + 1) * refreshInterval;
-    const rules = demoMileage[period % demoMileage.length];
-    receive({ serverTime, mileageRefreshAt, stations: stations.map((station) => ({ ...station, mileage: rules[station.id] })) });
+    receive({
+      serverTime,
+      mileageRefreshAt,
+      stations: stations.map((station) => ({ ...station, mileage: rulesForStation(station, period) })),
+    });
     timer = setTimeout(publish, Math.min(30_000, Math.ceil(mileageRefreshAt - serverTime)));
   }
 
@@ -78,10 +137,44 @@ export function useStationFeed() {
 
 export function mileageOffers(station: LiveStation, refresh: MileageRefresh) {
   if (refresh.status !== 'ready') return [];
-  return (station.mileage ?? []).filter((rule) => rule.enabled && Number.isFinite(rule.points) && rule.points > 0).map((rule) => ({
-    action: rule.action,
-    label: (rule.action === 'rent' ? '대여' : '반납') + ' +' + rule.points.toLocaleString('ko-KR') + 'P',
-  }));
+  const valid = (station.mileage ?? []).filter((rule) => rule.enabled && Number.isFinite(rule.points) && rule.points > 0);
+  if (!valid.length) return [];
+  // Guarantee a station never surfaces simultaneous rent and return bonuses.
+  const primary = valid.reduce((best, rule) => rule.points > best.points ? rule : best, valid[0]);
+  return [{
+    action: primary.action,
+    points: primary.points,
+    label: (primary.action === 'rent' ? '대여' : '반납') + ' +' + primary.points.toLocaleString('ko-KR') + 'P',
+  }];
 }
 
 export type MileageOffer = ReturnType<typeof mileageOffers>[number];
+
+export type MileageSummary = {
+  rentPoints: number;
+  returnPoints: number;
+  statusLabel: string;
+  offers: readonly MileageOffer[];
+};
+
+export function mileageSummary(station: LiveStation, refresh: MileageRefresh): MileageSummary {
+  const offers = mileageOffers(station, refresh);
+  const active = offers[0];
+  const rentPoints = active?.action === 'rent' ? active.points : 0;
+  const returnPoints = active?.action === 'return' ? active.points : 0;
+
+  let statusLabel = '적정 재고';
+  if (station.stale || station.bikes === null) {
+    statusLabel = '재고 확인 중';
+  } else if (rentPoints >= 250) {
+    statusLabel = '매우 포화 · 대여 추천';
+  } else if (rentPoints > 0) {
+    statusLabel = '재고 여유 · 대여 적립';
+  } else if (returnPoints >= 250) {
+    statusLabel = '매우 부족 · 반납 추천';
+  } else if (returnPoints > 0) {
+    statusLabel = '재고 부족 · 반납 적립';
+  }
+
+  return { rentPoints, returnPoints, statusLabel, offers };
+}

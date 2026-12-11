@@ -66,6 +66,6 @@ export function MapPinMotion({ selected, reducedMotion, children }: { selected: 
 }
 
 const styles = StyleSheet.create({
-  clip: { height: 176, minHeight: 0, flexShrink: 1, overflow: 'hidden', marginHorizontal: -8 },
+  clip: { height: 214, minHeight: 0, flexShrink: 1, overflow: 'hidden', marginHorizontal: -8 },
   content: { flex: 1, minHeight: 0, paddingHorizontal: 8, paddingVertical: 8 },
 });
