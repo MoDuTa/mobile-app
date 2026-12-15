@@ -17,7 +17,7 @@ const TileImage = memo(function TileImage({ id, left, top, report }: {
   id: string; left: number; top: number; report: ReportStatus;
 }) {
   return (
-    <Image source={{ uri: 'https://tile.openstreetmap.org/' + id + '.png', headers }}
+    <Image source={{ uri: 'https://xdworld.vworld.kr/2d/Base/service/' + id + '.png', headers }}
       style={[styles.tile, { left, top }]} contentFit="fill" allowDownscaling={false} cachePolicy="memory-disk" accessible={false}
       onError={() => report(id, 'failed')} onLoad={() => report(id, 'loaded')} />
   );
@@ -78,7 +78,7 @@ export const MapTiles = memo(function MapTiles({ camera, level, tiles, previous,
 });
 
 const styles = StyleSheet.create({
-  surface: { opacity: 0.86 },
+  surface: { opacity: 0.96 },
   origin: { position: 'absolute', left: '50%', top: '50%', width: 0, height: 0 },
   tile: { position: 'absolute', width: tileSize + 0.25, height: tileSize + 0.25 },
   errorPosition: { position: 'absolute', top: '21%', left: 16, right: 16, alignItems: 'center' },

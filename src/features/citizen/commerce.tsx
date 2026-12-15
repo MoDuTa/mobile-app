@@ -5,6 +5,7 @@ import { cityServiceFor, cityServices, productFor, products, productUsage } from
 import { bikeTenant } from './data';
 import { beginPayment, openCardRegistration, PaymentCardPicker } from './pay';
 import { cardLabel, payEnabled, paymentName, paymentStatusLabels, paymentTenant, paymentTitles } from './pay-model';
+import { BrandChip, BrandEmblem, brandForTenant } from './regional-brands';
 import { type } from './typography';
 import { approveOrder, arrearsTotal, availableMileage, cancelOrder, open, ownedPassStatus, passProduct, refundable, refundPass, resumeRental, selectedCard, setOrderMileage, settle, useCitizen, useClock } from './session';
 import { Button, Card, Chip, color, Copy, Empty, Field, Icon, InfoRow, MenuRow, Page, TextLine, won } from './ui';
@@ -13,7 +14,6 @@ const serviceFilters = [
   { id: 'all', title: '전체' },
   { id: 'pass', title: '유료' },
   { id: 'free', title: '무료' },
-  { id: 'metered', title: '시간제' },
 ] as const;
 
 export function PassesHome() {
@@ -24,13 +24,11 @@ export function PassesHome() {
     const searchable = [service.city, service.name, service.area].join(' ').toLowerCase();
     return (filter === 'all' || service.mode === filter) && terms.every((term) => searchable.includes(term));
   });
-  const publicServices = matches.filter((service) => service.id !== bikeTenant);
-  const demo = matches.find((service) => service.id === bikeTenant);
 
   return (
     <Page title="이용권" tab>
       <MenuRow title="내 이용권" icon="wallet" onPress={() => open('passes-owned')} />
-      <Field label="도시 또는 서비스 검색" placeholder="예: 서울, 따릉이, 누비자" value={query}
+      <Field label="도시 또는 서비스 검색" placeholder="예: 서울, 따릉이, 속초랑, 누비자" value={query}
         onChangeText={setQuery} returnKeyType="search" autoCorrect={false} />
       <View style={styles.filters}>
         {serviceFilters.map((item) => (
@@ -40,18 +38,17 @@ export function PassesHome() {
           </TouchableOpacity>
         ))}
       </View>
-      {publicServices.length ? <View style={styles.list}>
+      {matches.length ? <View style={styles.list}>
         <TextLine kind="heading">도시별 서비스</TextLine>
-        {publicServices.map((service) => (
-          <MenuRow key={service.id} icon={service.mode === 'pass' ? 'ticket' : 'bike'}
-            title={service.name} detail={service.city + ' · ' + (service.mode === 'pass' ? '유료 이용' : service.fare)}
-            onPress={() => open('catalog', service.id)} />
+        {matches.map((service) => (
+          <MenuRow
+            key={service.id}
+            leading={<BrandEmblem brand={brandForTenant(service.id)} size={36} />}
+            title={service.name}
+            detail={service.city + ' · ' + (service.mode === 'pass' ? '유료 이용' : service.fare)}
+            onPress={() => open('catalog', service.id)}
+          />
         ))}
-      </View> : null}
-      {demo ? <View style={styles.list}>
-        <TextLine kind="heading">QR 대여 체험</TextLine>
-        <MenuRow title={demo.name} detail={demo.city + ' · 가상 지역'} icon="scan"
-          onPress={() => open('catalog', demo.id)} />
       </View> : null}
       {!matches.length ? <Empty title="일치하는 서비스가 없어요" description="도시나 서비스 이름을 바꾸거나 전체 항목을 확인해 주세요." /> : null}
     </Page>
@@ -74,10 +71,11 @@ export function Catalog({ id, bike }: { id?: string; bike?: string }) {
     { title: '일일권·1회 이용', options: options.filter((product) => (product.days ?? 0) <= 1) },
     { title: '정기권', options: options.filter((product) => (product.days ?? 0) > 1) },
   ];
+  const brand = brandForTenant(service.id);
   return (
     <Page title={service.name} subtitle={service.city}>
       <View style={styles.hero}>
-        <View style={styles.heroIcon}><Icon name={service.mode === 'pass' ? 'ticket' : 'bike'} tint="white" size={26} /></View>
+        <View style={styles.heroLogo}><BrandEmblem brand={brand} size={48} /></View>
         <View style={styles.heroContent}>
           <Copy style={styles.heroTitle}>{service.mode === 'pass' ? '이용권과 요금' : service.fare}</Copy>
           <Copy style={styles.heroCopy}>{demo && bike ? '구매를 마치면 같은 자전거의 대여 확인으로 돌아가요.' : service.purchase}</Copy>
@@ -90,7 +88,7 @@ export function Catalog({ id, bike }: { id?: string; bike?: string }) {
           <View key={section.title} style={styles.list}>
             <TextLine kind="heading">{section.title}</TextLine>
             {section.options.map((product) => (
-              <MenuRow key={product.id} icon="ticket" title={product.name}
+              <MenuRow key={product.id} leading={<BrandEmblem brand={brand} size={32} />} title={product.name}
                 detail={[won(product.price), productUsage(product)].filter(Boolean).join(' · ')}
                 onPress={() => open('product', product.id, demo ? bike : undefined)} />
             ))}
@@ -328,6 +326,7 @@ export function OwnedPasses() {
             const confirming = confirm === pass.id;
             return (
               <Card key={pass.id}>
+                {service ? <BrandChip tenant={service.id} size="sm" /> : null}
                 <TextLine kind="heading">{product?.name ?? '이용권'}</TextLine>
                 {service && !demo ? <Chip tone="plain">체험 발급</Chip> : null}
                 {service ? <InfoRow label="자전거 서비스" value={service.city + ' · ' + service.name} /> : null}
@@ -403,7 +402,7 @@ const styles = StyleSheet.create({
   filterTextActive: { color: color.accent },
   sourceLink: { ...type.action, color: color.accent, textAlign: 'center', textDecorationLine: 'underline', padding: 12 },
   hero: { backgroundColor: color.accent, borderRadius: 12, padding: 19, gap: 14, flexDirection: 'row', alignItems: 'center' },
-  heroIcon: { width: 50, height: 50, borderRadius: 16, backgroundColor: '#FFFFFF22', alignItems: 'center', justifyContent: 'center' },
+  heroLogo: { flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
   heroContent: { flex: 1, minWidth: 0, gap: 5 },
   heroTitle: { ...type.heading, color: 'white' },
   heroCopy: { ...type.caption, color: '#E1F1E8' },

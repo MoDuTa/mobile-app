@@ -3,10 +3,12 @@ import '../global.css';
 import { Stack } from 'expo-router';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
-import { useEffect } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { CitizenProvider } from '@/features/citizen/session';
+import { LaunchSplash } from '@/features/citizen/splash';
 import { StationFeedProvider } from '@/features/citizen/station-feed';
 import { color } from '@/features/citizen/ui';
 import { font } from '@/features/citizen/typography';
@@ -19,35 +21,43 @@ export default function RootLayout() {
     [font.semibold]: require('@/assets/fonts/Pretendard-SemiBold.otf'),
     [font.bold]: require('@/assets/fonts/Pretendard-Bold.otf'),
   });
-  useEffect(() => {
-    if (loaded || error) void SplashScreen.hideAsync().catch(() => undefined);
-  }, [loaded, error]);
+  const [splashVisible, setSplashVisible] = useState(true);
+  const fontsReady = loaded || Boolean(error);
 
-  if (!loaded && !error) return (
-    <View style={styles.splash}>
-      <Image source={require('@/assets/citizen/moduta-github.png')} style={styles.splashLogo} resizeMode="contain" />
-    </View>
-  );
+  useEffect(() => {
+    if (fontsReady) void SplashScreen.hideAsync().catch(() => undefined);
+  }, [fontsReady]);
+
+  const handleSplashHidden = useCallback(() => {
+    setSplashVisible(false);
+  }, []);
+
   return (
-    <CitizenProvider>
-      <StationFeedProvider>
-        <StatusBar style="dark" />
-        <Stack screenOptions={{
-          headerStyle: { backgroundColor: color.bg },
-          headerTintColor: color.ink,
-          headerTitleStyle: { fontFamily: font.semibold },
-          headerShadowVisible: false,
-          contentStyle: { backgroundColor: color.bg },
-        }}>
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen name="citizen/[screen]" options={{ title: '모두타', headerBackButtonDisplayMode: 'minimal' }} />
-        </Stack>
-      </StationFeedProvider>
-    </CitizenProvider>
+    <SafeAreaProvider>
+      <View style={styles.root}>
+        <StatusBar style={splashVisible ? 'light' : 'dark'} />
+        {fontsReady ? (
+          <CitizenProvider>
+            <StationFeedProvider>
+              <Stack screenOptions={{
+                headerStyle: { backgroundColor: color.bg },
+                headerTintColor: color.ink,
+                headerTitleStyle: { fontFamily: font.semibold },
+                headerShadowVisible: false,
+                contentStyle: { backgroundColor: color.bg },
+              }}>
+                <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+                <Stack.Screen name="citizen/[screen]" options={{ title: '모두타', headerBackButtonDisplayMode: 'minimal' }} />
+              </Stack>
+            </StationFeedProvider>
+          </CitizenProvider>
+        ) : null}
+        <LaunchSplash ready={fontsReady} fontsLoaded={loaded} onHidden={handleSplashHidden} />
+      </View>
+    </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  splash: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#086454' },
-  splashLogo: { width: 144, height: 144, borderRadius: 32 },
+  root: { flex: 1, backgroundColor: '#086454' },
 });

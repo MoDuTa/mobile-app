@@ -22,7 +22,7 @@ export function ProfileHome() {
             {state.member ? (
               <>
                 <TextLine kind="heading">모두타 시민님</TextLine>
-                <TextLine kind="muted">한빛시 · 체험 계정</TextLine>
+                <TextLine kind="muted">모두타 · 통합 체험 계정</TextLine>
               </>
             ) : (
               <TextLine>로그인하면 이용권을 구매하고 자전거를 빌릴 수 있어요.</TextLine>
