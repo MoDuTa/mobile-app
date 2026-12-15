@@ -94,12 +94,23 @@ export function clusterStationsForZoom(
   refresh: MileageRefresh,
   bounds?: MapBounds,
 ): StationClusterGroup[] {
-  const canCluster = zoom < maxMapZoom - 2.2;
-  const thresholdPx = 82;
+  const canCluster = zoom < maxMapZoom - 1.5;
+  const thresholdPx = zoom < 14.5 ? 92 : 76;
+  // Scale culling padding proportionally to the current viewport so zoomed-in views don't mount off-screen markers.
+  const latPad = bounds ? Math.min(0.04, Math.max(0.004, (bounds.north - bounds.south) * 0.14)) : 0.04;
+  const lngPad = bounds ? Math.min(0.04, Math.max(0.004, (bounds.east - bounds.west) * 0.14)) : 0.04;
   const buckets: { x: number; y: number; stations: LiveStation[] }[] = [];
 
   for (const station of stations) {
-    if (!isWithinBounds(station, bounds, 0.05)) continue;
+    if (
+      bounds &&
+      (station.latitude < bounds.south - latPad ||
+        station.latitude > bounds.north + latPad ||
+        station.longitude < bounds.west - lngPad ||
+        station.longitude > bounds.east + lngPad)
+    ) {
+      continue;
+    }
     const pt = worldPixels(station, zoom);
     const bucket = canCluster
       ? buckets.find((item) => Math.hypot(item.x - pt.x, item.y - pt.y) < thresholdPx)

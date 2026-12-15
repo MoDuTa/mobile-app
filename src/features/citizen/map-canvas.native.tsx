@@ -20,9 +20,10 @@ import {
   nationalZoomThreshold,
   southKoreaExtent,
   type MapBounds,
+  type StationClusterGroup,
 } from './naver-map-config';
-import { BrandEmblem, brandForTenant, RegionalLogoMarker } from './regional-brands';
-import { mileageSummary } from './station-feed';
+import { BrandEmblem, brandForTenant, RegionalLogoMarker, type RegionalBrand } from './regional-brands';
+import { mileageSummary, type LiveStation, type MileageRefresh } from './station-feed';
 import { type } from './typography';
 import { color, Copy } from './ui';
 
@@ -66,6 +67,169 @@ function regionToBounds(region?: Region): MapBounds | undefined {
     east: region.longitude + region.longitudeDelta,
   };
 }
+
+const NativeBrandMarker = memo(function NativeBrandMarker({
+  MarkerOverlay,
+  brand,
+  count,
+  compact,
+  onPressBrand,
+}: {
+  MarkerOverlay: NaverMapModule['NaverMapMarkerOverlay'];
+  brand: RegionalBrand;
+  count: number;
+  compact: boolean;
+  onPressBrand: (brand: RegionalBrand) => void;
+}) {
+  const width = compact ? 132 : 152;
+  const height = compact ? 64 : 72;
+  return (
+    <MarkerOverlay
+      latitude={brand.coordinate.latitude}
+      longitude={brand.coordinate.longitude}
+      anchor={{ x: 0.5, y: 1 }}
+      width={width}
+      height={height}
+      zIndex={brand.priority}
+      isHideCollidedMarkers
+      onTap={() => onPressBrand(brand)}
+    >
+      <View
+        key={`${brand.id}-${count}-${compact}`}
+        collapsable={false}
+        style={[styles.markerCenterBottom, { width, height }]}
+      >
+        <RegionalLogoMarker brand={brand} stationCount={count} compact={compact} />
+      </View>
+    </MarkerOverlay>
+  );
+});
+
+const NativeClusterMarker = memo(function NativeClusterMarker({
+  MarkerOverlay,
+  group,
+  onPressCluster,
+}: {
+  MarkerOverlay: NaverMapModule['NaverMapMarkerOverlay'];
+  group: StationClusterGroup;
+  onPressCluster: (coordinate: MapCoordinate) => void;
+}) {
+  const clusterBrand = brandForTenant(group.dominantTenant);
+  const width = 112;
+  const height = 88;
+  return (
+    <MarkerOverlay
+      latitude={group.coordinate.latitude}
+      longitude={group.coordinate.longitude}
+      anchor={{ x: 0.5, y: 0.5 }}
+      width={width}
+      height={height}
+      zIndex={10}
+      onTap={() => onPressCluster(group.coordinate)}
+    >
+      <View
+        key={`${group.id}-${group.maxPoints}-${group.maxAction}`}
+        collapsable={false}
+        style={[styles.pinBox, { width, height }]}
+      >
+        {group.maxPoints > 0 ? (
+          <View style={[styles.rewardBadge, styles.clusterRewardBadge, group.maxAction === 'return' && styles.returnRewardBadge]}>
+            <Copy numberOfLines={1} style={[styles.rewardBadgeText, group.maxAction === 'return' && styles.returnRewardText]}>
+              최대 +{group.maxPoints}P
+            </Copy>
+          </View>
+        ) : <View style={styles.badgeSpacer} />}
+        <View style={[styles.stationPill, styles.clusterPill, { backgroundColor: clusterBrand.softBg, borderColor: clusterBrand.primary }]}>
+          <BrandEmblem brand={clusterBrand} size={20} />
+          <Copy numberOfLines={1} style={[styles.clusterLabel, { color: clusterBrand.ink }]}>
+            {group.stations.length}곳
+          </Copy>
+        </View>
+        <View style={[styles.brandTagPill, { backgroundColor: clusterBrand.softBg, borderColor: clusterBrand.primary + '55' }]}>
+          <Copy numberOfLines={1} style={[styles.brandTagText, { color: clusterBrand.ink }]}>
+            {clusterBrand.brandName}{group.mixedTenants ? '+' : ''}
+          </Copy>
+        </View>
+      </View>
+    </MarkerOverlay>
+  );
+});
+
+const NativeStationMarker = memo(function NativeStationMarker({
+  MarkerOverlay,
+  station,
+  refresh,
+  selected,
+  onSelectStation,
+}: {
+  MarkerOverlay: NaverMapModule['NaverMapMarkerOverlay'];
+  station: LiveStation;
+  refresh: MileageRefresh;
+  selected: boolean;
+  onSelectStation: (stationId: string) => void;
+}) {
+  const summary = mileageSummary(station, refresh);
+  const badgeOffer = summary.offers[0];
+  const isReturnBadge = badgeOffer?.action === 'return';
+  const hasStock = !station.stale && (station.bikes ?? 0) > 0;
+  const brand = brandForTenant(station.tenant);
+  const pinAccent = brand.primary;
+  const width = 112;
+  const height = 88;
+
+  return (
+    <MarkerOverlay
+      latitude={station.latitude}
+      longitude={station.longitude}
+      anchor={{ x: 0.5, y: 0.5 }}
+      width={width}
+      height={height}
+      zIndex={selected ? 100 : 20}
+      onTap={() => onSelectStation(station.id)}
+    >
+      <View
+        key={`${station.id}-${selected}-${station.bikes}-${badgeOffer?.label ?? ''}`}
+        collapsable={false}
+        style={[styles.pinBox, { width, height }]}
+      >
+        {badgeOffer ? (
+          <View style={[styles.rewardBadge, isReturnBadge && styles.returnRewardBadge]}>
+            <Copy numberOfLines={1} style={[styles.rewardBadgeText, isReturnBadge && styles.returnRewardText]}>
+              {badgeOffer.label}
+            </Copy>
+          </View>
+        ) : <View style={styles.badgeSpacer} />}
+        <View style={[
+          styles.stationPill,
+          hasStock && { borderColor: pinAccent, borderWidth: 1.6 },
+          selected && { backgroundColor: pinAccent, borderColor: color.white, borderWidth: 2 },
+        ]}>
+          <View style={!hasStock && !selected ? styles.emblemMuted : undefined}>
+            <BrandEmblem brand={brand} size={22} />
+          </View>
+          <Copy numberOfLines={1} style={[
+            styles.markerText,
+            hasStock && { color: pinAccent },
+            selected && styles.markerTextSelected,
+          ]}>
+            {station.bikes ?? '–'}
+          </Copy>
+        </View>
+        <View style={[
+          styles.brandTagPill,
+          { backgroundColor: selected ? pinAccent : color.white, borderColor: selected ? color.white : pinAccent + '66' },
+        ]}>
+          <Copy numberOfLines={1} style={[
+            styles.brandTagText,
+            { color: selected ? color.white : brand.ink },
+          ]}>
+            {brand.brandName}
+          </Copy>
+        </View>
+      </View>
+    </MarkerOverlay>
+  );
+});
 
 export const MapCanvas = memo(forwardRef<MapCanvasRef, MapCanvasProps>(function NativeNaverMapCanvas(props, ref) {
   const {
@@ -125,6 +289,16 @@ export const MapCanvas = memo(forwardRef<MapCanvasRef, MapCanvasProps>(function 
       easing: 'EaseOut',
     });
   }, [reducedMotion]);
+
+  const handlePressBrand = useCallback((brand: RegionalBrand) => {
+    onClearSelection();
+    animateTo(brand.coordinate, brand.focusZoom);
+  }, [animateTo, onClearSelection]);
+
+  const handlePressCluster = useCallback((coordinate: MapCoordinate) => {
+    onClearSelection();
+    animateTo(coordinate, Math.min(maxMapZoom, cameraRef.current.zoom + 2.2));
+  }, [animateTo, onClearSelection]);
 
   useImperativeHandle(ref, () => ({
     zoomBy: (delta: number) => {
@@ -209,169 +383,35 @@ export const MapCanvas = memo(forwardRef<MapCanvasRef, MapCanvasProps>(function 
       onTapMap={onClearSelection}
     >
       {isNationalView
-        ? nationalMarkers.map(({ brand, count }) => {
-            const width = compactNational ? 132 : 152;
-            const height = compactNational ? 64 : 72;
-            return (
-              <NaverMapMarkerOverlay
-                key={`brand-${brand.id}`}
-                latitude={brand.coordinate.latitude}
-                longitude={brand.coordinate.longitude}
-                anchor={{ x: 0.5, y: 1 }}
-                width={width}
-                height={height}
-                zIndex={brand.priority}
-                isHideCollidedMarkers
-                onTap={() => {
-                  onClearSelection();
-                  animateTo(brand.coordinate, brand.focusZoom);
-                }}
-              >
-                <View
-                  key={`${brand.id}-${count}-${compactNational}`}
-                  collapsable={false}
-                  style={[styles.markerCenterBottom, { width, height }]}
-                >
-                  <RegionalLogoMarker brand={brand} stationCount={count} compact={compactNational} />
-                </View>
-              </NaverMapMarkerOverlay>
-            );
-          })
-        : stationGroups.map((group) => {
-            if (group.stations.length > 1) {
-              const clusterBrand = brandForTenant(group.dominantTenant);
-              const width = 112;
-              const height = 88;
-              return (
-                <NaverMapMarkerOverlay
-                  key={group.id}
-                  latitude={group.coordinate.latitude}
-                  longitude={group.coordinate.longitude}
-                  anchor={{ x: 0.5, y: 0.5 }}
-                  width={width}
-                  height={height}
-                  zIndex={10}
-                  onTap={() => {
-                    onClearSelection();
-                    animateTo(group.coordinate, Math.min(maxMapZoom, zoom + 2.2));
-                  }}
-                >
-                  <View
-                    key={`${group.id}-${group.maxPoints}-${group.maxAction}`}
-                    collapsable={false}
-                    style={[styles.pinBox, { width, height }]}
-                  >
-                    {group.maxPoints > 0 ? (
-                      <View style={[styles.rewardBadge, styles.clusterRewardBadge, group.maxAction === 'return' && styles.returnRewardBadge]}>
-                        <Copy numberOfLines={1} style={[styles.rewardBadgeText, group.maxAction === 'return' && styles.returnRewardText]}>
-                          최대 +{group.maxPoints}P
-                        </Copy>
-                      </View>
-                    ) : <View style={styles.badgeSpacer} />}
-                    <View style={[styles.stationPill, styles.clusterPill, { backgroundColor: clusterBrand.softBg, borderColor: clusterBrand.primary }]}>
-                      <BrandEmblem brand={clusterBrand} size={20} />
-                      <Copy numberOfLines={1} style={[styles.clusterLabel, { color: clusterBrand.ink }]}>
-                        {group.stations.length}곳
-                      </Copy>
-                    </View>
-                    <View style={[styles.brandTagPill, { backgroundColor: clusterBrand.softBg, borderColor: clusterBrand.primary + '55' }]}>
-                      <Copy numberOfLines={1} style={[styles.brandTagText, { color: clusterBrand.ink }]}>
-                        {clusterBrand.brandName}{group.mixedTenants ? '+' : ''}
-                      </Copy>
-                    </View>
-                  </View>
-                </NaverMapMarkerOverlay>
-              );
-            }
-
-            const [station] = group.stations;
-            const summary = mileageSummary(station, refresh);
-            const badgeOffer = summary.offers[0];
-            const isReturnBadge = badgeOffer?.action === 'return';
-            const markerSelected = station.id === selectedId;
-            const hasStock = !station.stale && (station.bikes ?? 0) > 0;
-            const brand = brandForTenant(station.tenant);
-            const pinAccent = brand.primary;
-
-            // Use GPU-cached native image + native caption/subCaption for unselected pins (60fps with 100+ stations).
-            if (!markerSelected) {
-              const countLabel = station.bikes === null ? '확인 중' : `${station.bikes}대`;
-              const captionText = badgeOffer ? `${countLabel} · ${badgeOffer.label}` : countLabel;
-              return (
-                <NaverMapMarkerOverlay
-                  key={station.id}
-                  latitude={station.latitude}
-                  longitude={station.longitude}
-                  image={brand.logo}
-                  width={34}
-                  height={34}
-                  alpha={hasStock ? 1 : 0.45}
-                  anchor={{ x: 0.5, y: 0.5 }}
-                  zIndex={20}
-                  isHideCollidedCaptions
-                  isHideCollidedSymbols
-                  caption={{
-                    text: captionText,
-                    color: badgeOffer ? (isReturnBadge ? '#245B79' : color.amber) : hasStock ? brand.ink : color.muted,
-                    haloColor: color.white,
-                    textSize: 11.5,
-                    align: 'Bottom',
-                    offset: 2,
-                  }}
-                  subCaption={{
-                    text: brand.brandName,
-                    color: brand.primary,
-                    haloColor: color.white,
-                    textSize: 10,
-                  }}
-                  onTap={() => onSelectStation(station.id)}
-                />
-              );
-            }
-
-            const width = 112;
-            const height = 88;
-            return (
-              <NaverMapMarkerOverlay
-                key={station.id}
-                latitude={station.latitude}
-                longitude={station.longitude}
-                anchor={{ x: 0.5, y: 0.5 }}
-                width={width}
-                height={height}
-                zIndex={100}
-                onTap={() => onSelectStation(station.id)}
-              >
-                <View
-                  key={`${station.id}-selected-${station.bikes}-${badgeOffer?.label ?? ''}`}
-                  collapsable={false}
-                  style={[styles.pinBox, { width, height }]}
-                >
-                  {badgeOffer ? (
-                    <View style={[styles.rewardBadge, isReturnBadge && styles.returnRewardBadge]}>
-                      <Copy numberOfLines={1} style={[styles.rewardBadgeText, isReturnBadge && styles.returnRewardText]}>
-                        {badgeOffer.label}
-                      </Copy>
-                    </View>
-                  ) : <View style={styles.badgeSpacer} />}
-                  <View style={[
-                    styles.stationPill,
-                    { backgroundColor: pinAccent, borderColor: color.white, borderWidth: 2 },
-                  ]}>
-                    <BrandEmblem brand={brand} size={22} />
-                    <Copy numberOfLines={1} style={[styles.markerText, styles.markerTextSelected]}>
-                      {station.bikes ?? '–'}
-                    </Copy>
-                  </View>
-                  <View style={[styles.brandTagPill, { backgroundColor: pinAccent, borderColor: color.white }]}>
-                    <Copy numberOfLines={1} style={[styles.brandTagText, { color: color.white }]}>
-                      {brand.brandName}
-                    </Copy>
-                  </View>
-                </View>
-              </NaverMapMarkerOverlay>
-            );
-          })}
+        ? nationalMarkers.map(({ brand, count }) => (
+            <NativeBrandMarker
+              key={`brand-${brand.id}`}
+              MarkerOverlay={NaverMapMarkerOverlay}
+              brand={brand}
+              count={count}
+              compact={compactNational}
+              onPressBrand={handlePressBrand}
+            />
+          ))
+        : stationGroups.map((group) =>
+            group.stations.length > 1 ? (
+              <NativeClusterMarker
+                key={group.id}
+                MarkerOverlay={NaverMapMarkerOverlay}
+                group={group}
+                onPressCluster={handlePressCluster}
+              />
+            ) : (
+              <NativeStationMarker
+                key={group.stations[0].id}
+                MarkerOverlay={NaverMapMarkerOverlay}
+                station={group.stations[0]}
+                refresh={refresh}
+                selected={group.stations[0].id === selectedId}
+                onSelectStation={onSelectStation}
+              />
+            ),
+          )}
     </NaverMapView>
   );
 }));
