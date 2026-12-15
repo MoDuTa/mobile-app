@@ -25,7 +25,6 @@ const balancedNeutralStations = new Set([
   'seoul-gyodae',
   'daejeon-seodaejeon',
   'suncheon-lake',
-  'wonju-hangji',
 ]);
 
 function stationHash(id: string) {
@@ -153,7 +152,6 @@ export type MileageOffer = ReturnType<typeof mileageOffers>[number];
 export type MileageSummary = {
   rentPoints: number;
   returnPoints: number;
-  statusLabel: string;
   offers: readonly MileageOffer[];
 };
 
@@ -163,18 +161,5 @@ export function mileageSummary(station: LiveStation, refresh: MileageRefresh): M
   const rentPoints = active?.action === 'rent' ? active.points : 0;
   const returnPoints = active?.action === 'return' ? active.points : 0;
 
-  let statusLabel = '적정 재고';
-  if (station.stale || station.bikes === null) {
-    statusLabel = '재고 확인 중';
-  } else if (rentPoints >= 250) {
-    statusLabel = '매우 포화 · 대여 추천';
-  } else if (rentPoints > 0) {
-    statusLabel = '재고 여유 · 대여 적립';
-  } else if (returnPoints >= 250) {
-    statusLabel = '매우 부족 · 반납 추천';
-  } else if (returnPoints > 0) {
-    statusLabel = '재고 부족 · 반납 적립';
-  }
-
-  return { rentPoints, returnPoints, statusLabel, offers };
+  return { rentPoints, returnPoints, offers };
 }

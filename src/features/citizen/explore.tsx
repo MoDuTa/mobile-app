@@ -1,4 +1,3 @@
-import { Link } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, TouchableOpacity, View, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -39,9 +38,7 @@ export function MapHome() {
   const regionStationCounts = useMemo(() => {
     const counts = new Map<TenantId, number>();
     for (const station of mapStations) {
-      // Group Seoul-area demo stations with Seoul 따릉이 in the national overview badge count.
-      const key: TenantId = station.tenant === 'demo' ? 'seoul' : station.tenant;
-      counts.set(key, (counts.get(key) ?? 0) + 1);
+      counts.set(station.tenant, (counts.get(station.tenant) ?? 0) + 1);
     }
     return counts;
   }, [mapStations]);
@@ -49,8 +46,8 @@ export function MapHome() {
   const visibleNationalBrands: { brand: RegionalBrand; count: number }[] = [];
   if (isNationalView) {
     const placed: { left: number; top: number }[] = [];
-    const minDx = compactNational ? 80 : 96;
-    const minDy = compactNational ? 42 : 50;
+    const minDx = compactNational ? 52 : 76;
+    const minDy = compactNational ? 26 : 38;
     const sorted = [...nationalBrands].sort((a, b) => b.priority - a.priority);
     for (const brand of sorted) {
       const { left, top, visible } = camera.place(brand.coordinate);
@@ -212,7 +209,7 @@ export function MapHome() {
             const markerSelected = station.id === selectedId;
             const hasStock = !station.stale && (station.bikes ?? 0) > 0;
             const brand = brandForTenant(station.tenant);
-            const pinAccent = station.tenant === bikeTenant ? color.accent : brand.primary;
+            const pinAccent = brand.primary;
             const badgeOffer = active[0];
             const isReturnBadge = badgeOffer?.action === 'return';
             return (
@@ -275,7 +272,7 @@ export function MapHome() {
         <View pointerEvents="box-none" style={styles.searchControls}>
           <Pressable accessibilityRole="button" onPress={() => open('search')} style={styles.search}>
             <Icon name="search" size={21} tint={color.muted} />
-            <Copy style={styles.searchText}>대여소·지역·서비스(따릉이, 타슈) 검색</Copy>
+            <Copy style={styles.searchText}>대여소·지역·서비스(따릉이, 속초랑) 검색</Copy>
           </Pressable>
           <View pointerEvents="none" style={styles.refreshTimer}>
             <Icon name="clock" size={14} />
@@ -328,17 +325,11 @@ export function MapHome() {
                 <View style={styles.stationCopy}>
                   <View style={styles.stationTagRow}>
                     <BrandChip tenant={selected.tenant} />
-                    {!tenantFor(selected.tenant).rental ? <Copy style={styles.stationRegion}>조회 전용</Copy> : <Copy style={styles.stationDemoTag}>QR 대여 가능</Copy>}
                   </View>
                   <TextLine kind="heading">{selected.name}</TextLine>
                   <TextLine kind="muted">{selected.address}</TextLine>
                 </View>
-                <View style={styles.stockStatusRow}>
-                  <StationAvailability station={selected} />
-                  <View style={styles.saturationTag}>
-                    <Copy style={styles.saturationTagText}>{selectedMileage.statusLabel}</Copy>
-                  </View>
-                </View>
+                <StationAvailability station={selected} />
                 <MileagePayoutCard summary={selectedMileage} compact />
                 <TouchableOpacity
                   accessibilityRole="button"
@@ -354,14 +345,6 @@ export function MapHome() {
           </StationPeek>
           <View style={styles.rentAction}>
             <Button disabled={!ready} danger={rideOverdue} icon={action.icon} title={action.label} onPress={() => open(action.screen)} />
-          </View>
-          <View pointerEvents="box-none" style={styles.mapAttribution}>
-            <View style={styles.mapSource}>
-              <Copy style={styles.sourceText}>
-                {isNationalView ? '전국 ' + nationalBrands.length + '개 공공자전거 · 체험 데이터' : '전국 시연 대여소 ' + mapStations.length + '곳'}
-              </Copy>
-            </View>
-            <Link href="https://www.vworld.kr" style={[styles.mapSource, styles.sourceText]}>© 국토교통부 VWorld</Link>
           </View>
         </View>
       </SafeAreaView>
@@ -400,7 +383,7 @@ function MapLocation({ camera, coordinate, stale }: { camera: LiveCamera; coordi
 function StationAvailability({ station }: { station: LiveStation }) {
   const hasStock = !station.stale && (station.bikes ?? 0) > 0;
   const brand = brandForTenant(station.tenant);
-  const tint = hasStock ? (station.tenant === bikeTenant ? color.accent : brand.primary) : color.muted;
+  const tint = hasStock ? brand.primary : color.muted;
   return (
     <View style={styles.stock}>
       <Icon name="bike" size={17} tint={tint} />
@@ -454,7 +437,7 @@ export function Search() {
   });
   return (
     <Page title="대여소 검색">
-      <Field label="대여소 이름, 주소 또는 서비스" placeholder="예: 강남역, 따릉이, 대전, 타슈" value={query} onChangeText={setQuery} returnKeyType="search" />
+      <Field label="대여소 이름, 주소 또는 서비스" placeholder="예: 속초랑, 강남역, 따릉이, 타슈" value={query} onChangeText={setQuery} returnKeyType="search" />
       {items.length ? items.map((item) => {
         const brand = brandForTenant(item.tenant);
         const summary = mileageSummary(item, refresh);
@@ -470,7 +453,7 @@ export function Search() {
             key={item.id}
             title={item.name}
             detail={detail}
-            icon="pin"
+            leading={<BrandEmblem brand={brand} size={32} />}
             onPress={() => { change((value) => ({ ...value, mapStationId: item.id })); open('station', item.id); }}
           />
         );
@@ -487,7 +470,7 @@ export function StationDetail({ id }: { id?: string }) {
   const summary = mileageSummary(station, refresh);
   return (
     <Page title={station.name} subtitle={station.address}>
-      <StationInfo station={station} statusLabel={summary.statusLabel} />
+      <StationInfo station={station} />
       <Card>
         <TextLine kind="heading">마일리지 적립</TextLine>
         <MileagePayoutCard summary={summary} showEmpty />
@@ -495,20 +478,14 @@ export function StationDetail({ id }: { id?: string }) {
       </Card>
       <MenuRow title="이용·반납 안내" icon="help" onPress={() => open('policy', station.tenant)} />
       {cityServiceFor(station.tenant) ? <Button title="이용권 보기" icon="ticket" onPress={() => open('catalog', station.tenant)} /> : null}
-      {!tenantFor(station.tenant).rental ? <TextLine kind="muted">이 대여소의 실제 대여는 운영사 앱에서 이용해 주세요.</TextLine> : null}
     </Page>
   );
 }
 
-function StationInfo({ station, statusLabel }: { station: LiveStation; statusLabel: string }) {
+function StationInfo({ station }: { station: LiveStation }) {
   return (
     <Card>
-      <View style={styles.stationTagRow}>
-        <BrandChip tenant={station.tenant} size="md" />
-        <View style={styles.saturationTag}>
-          <Copy style={styles.saturationTagText}>{statusLabel}</Copy>
-        </View>
-      </View>
+      <BrandChip tenant={station.tenant} size="md" />
       <StationAvailability station={station} />
     </Card>
   );
@@ -521,22 +498,21 @@ export function Policy({ id }: { id?: string }) {
     <Page title="이용·반납 안내">
       {isDemo ? (
         <Card>
-          <TextLine kind="heading">한빛시 체험 정책</TextLine>
-          <InfoRow label="초과 요금" value="5분 단위 200원 (예시)" />
-          <TextLine>같은 서비스의 등록 대여소라면 언제든 반납할 수 있어요.</TextLine>
-          <TextLine kind="muted">다른 곳에서 잠그면 임시잠금 상태가 되고 이용 시간이 계속 흘러요.</TextLine>
+          <TextLine kind="heading">강원특별자치도 속초시 · 속초랑</TextLine>
+          <InfoRow label="초과 요금" value="기본 60분 초과 시 5분당 200원" />
+          <TextLine>속초랑 등록 대여소라면 어디서든 반납할 수 있어요.</TextLine>
+          <TextLine kind="muted">대여소 밖에서 잠그면 임시잠금 상태가 되고 이용 시간이 계속 흘러요.</TextLine>
         </Card>
       ) : service ? (
         <Card>
           <TextLine kind="heading">{service.city + ' · ' + service.name}</TextLine>
-          <InfoRow label="운영 구분" value="조회 전용 지역" />
           {service.mode !== 'pass' ? <InfoRow label="요금 안내" value={service.fare} /> : null}
           {service.mode === 'pass' && service.surcharge ? <InfoRow label="초과 요금" value={service.surcharge} /> : null}
           <TextLine>{service.purchase}</TextLine>
           <TextLine kind="muted">모두타 지도에서 실시간 대여소 위치와 마일리지 지급 정보를 조회할 수 있어요.</TextLine>
         </Card>
       ) : (
-        <Empty title="조회 전용 지역" description="이 지역에서는 지도와 대여소 정보를 조회할 수 있어요." />
+        <Empty title="이용·반납 안내" description="이 지역의 지도와 대여소 정보를 확인할 수 있어요." />
       )}
     </Page>
   );
@@ -575,14 +551,9 @@ const styles = StyleSheet.create({
   summaryContent: { paddingTop: 12, paddingHorizontal: 14, paddingBottom: 12, gap: 8 },
   stationCopy: { minHeight: 44, paddingRight: 48, gap: 2 },
   stationTagRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 2 },
-  stockStatusRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 },
   stock: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5 },
   stockLabel: { ...type.label, color: color.ink, flexShrink: 1 },
   stockNote: { ...type.caption, fontSize: 12, lineHeight: 16, color: color.muted },
-  saturationTag: { borderRadius: 8, backgroundColor: color.bg, borderWidth: 1, borderColor: color.line, paddingHorizontal: 7, paddingVertical: 2 },
-  saturationTagText: { ...type.label, fontSize: 11, lineHeight: 15, color: color.muted },
-  stationRegion: { ...type.caption, fontSize: 11.5, lineHeight: 16, color: color.muted },
-  stationDemoTag: { ...type.label, fontSize: 11.5, lineHeight: 16, color: color.accent },
   closeSummary: { position: 'absolute', top: 10, right: 12, zIndex: 1, width: 40, height: 40, justifyContent: 'center',
     alignItems: 'center', borderRadius: 20, backgroundColor: color.bg },
   closeIcon: { width: 18, height: 18, justifyContent: 'center', alignItems: 'center' },
@@ -622,8 +593,5 @@ const styles = StyleSheet.create({
   locationHalo: { width: 30, height: 30, borderRadius: 15, backgroundColor: '#2C6EBA35', justifyContent: 'center', alignItems: 'center' },
   locationDot: { width: 14, height: 14, borderRadius: 7, borderWidth: 2, borderColor: color.white, backgroundColor: '#266CB2' },
   locationCaption: { ...type.caption, color: '#184D7C', backgroundColor: color.white, paddingHorizontal: 5, borderRadius: 5, textAlign: 'center' },
-  rentAction: { marginBottom: 9, alignSelf: 'center', minWidth: 198, maxWidth: '100%', borderRadius: 15, boxShadow: '0 4px 16px rgba(18,46,40,.23)' },
-  mapAttribution: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
-  mapSource: { alignSelf: 'flex-start', backgroundColor: '#FFFFFFE6', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 },
-  sourceText: { ...type.caption, fontSize: 11, lineHeight: 15, color: color.muted },
+  rentAction: { marginBottom: 6, alignSelf: 'center', minWidth: 198, maxWidth: '100%', borderRadius: 15, boxShadow: '0 4px 16px rgba(18,46,40,.23)' },
 });

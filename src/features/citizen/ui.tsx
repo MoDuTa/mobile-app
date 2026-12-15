@@ -101,18 +101,23 @@ export function InfoRow({ label, value }: { label: string; value: string }) {
   return <View style={[styles.infoRow, stacked && styles.infoStack]}><Copy style={styles.infoLabel}>{label}</Copy><Copy style={[styles.infoValue, stacked && styles.infoStackValue]}>{value}</Copy></View>;
 }
 
-export function MenuRow({ title, detail, value, icon, onPress, variant = 'list' }: {
+export function MenuRow({ title, detail, value, icon, leading, onPress, variant = 'list' }: {
   title: string;
   detail?: string;
   value?: string;
-  icon: IconName;
+  icon?: IconName;
+  leading?: ReactNode;
   onPress: () => void;
   variant?: 'card' | 'list';
 }) {
   const list = variant === 'list';
   return (
     <TouchableOpacity activeOpacity={0.77} accessibilityRole="button" onPress={onPress} style={[styles.menu, list && styles.menuList]}>
-      <View style={[styles.menuIcon, list && styles.menuListIcon]}><Icon name={icon} size={20} tint={list ? color.muted : color.accent} /></View>
+      {leading ? (
+        <View style={styles.menuLeading}>{leading}</View>
+      ) : icon ? (
+        <View style={[styles.menuIcon, list && styles.menuListIcon]}><Icon name={icon} size={20} tint={list ? color.muted : color.accent} /></View>
+      ) : null}
       <View style={styles.menuCopy}>
         <Copy style={[styles.menuTitle, list && styles.menuListTitle]}>{title}</Copy>
         {detail ? <Copy style={styles.muted}>{detail}</Copy> : null}
@@ -167,6 +172,7 @@ const styles = StyleSheet.create({
   menu: { backgroundColor: color.white, borderRadius: 17, borderColor: color.line, borderWidth: 1, minHeight: 58, padding: 11, flexDirection: 'row', alignItems: 'center', gap: 12 },
   menuList: { minHeight: 54, paddingHorizontal: 0, paddingVertical: 10, gap: 10, borderWidth: 0, borderBottomWidth: StyleSheet.hairlineWidth, borderRadius: 0, backgroundColor: 'transparent' },
   menuIcon: { width: 38, height: 38, flexShrink: 0, borderRadius: 13, backgroundColor: color.soft, alignItems: 'center', justifyContent: 'center' },
+  menuLeading: { flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
   menuListIcon: { width: 26, height: 26, backgroundColor: 'transparent' },
   menuListTitle: { ...type.body },
   menuValue: { ...type.label, color: color.ink, maxWidth: '42%', flexShrink: 1, textAlign: 'right' },

@@ -1,24 +1,17 @@
 import type { MapCoordinate } from './map-camera';
 
 export const tenants = [
-  { id: 'demo', name: '한빛시', serviceName: '모두타 체험', rental: true, label: '체험 지역' },
-  { id: 'seoul', name: '서울특별시', serviceName: '따릉이', rental: false, label: '조회 전용' },
-  { id: 'daejeon', name: '대전광역시', serviceName: '타슈', rental: false, label: '조회 전용' },
-  { id: 'sejong', name: '세종특별자치시', serviceName: '어울링', rental: false, label: '조회 전용' },
-  { id: 'changwon', name: '창원시', serviceName: '누비자', rental: false, label: '조회 전용' },
-  { id: 'gyeongju', name: '경주시', serviceName: '타실라', rental: false, label: '조회 전용' },
-  { id: 'jeonju', name: '전주시', serviceName: '전주 꽃싱이', rental: false, label: '조회 전용' },
-  { id: 'yeosu', name: '여수시', serviceName: '여수랑', rental: false, label: '조회 전용' },
-  { id: 'suncheon', name: '순천시', serviceName: '온누리', rental: false, label: '조회 전용' },
-  { id: 'gijang', name: '부산 기장군', serviceName: '타반나', rental: false, label: '조회 전용' },
-  { id: 'gimhae', name: '김해시', serviceName: '타고가야', rental: false, label: '조회 전용' },
-  { id: 'wonju', name: '원주시', serviceName: 'e바퀴로', rental: false, label: '조회 전용' },
-  { id: 'boryeong', name: '보령시', serviceName: '달려보령', rental: false, label: '조회 전용' },
-  { id: 'naepo', name: '홍성군·예산군', serviceName: '내포씽', rental: false, label: '조회 전용' },
-  { id: 'gongju', name: '공주시', serviceName: '백제씽씽 공주', rental: false, label: '조회 전용' },
-  { id: 'buyeo', name: '부여군', serviceName: '백제씽씽 부여', rental: false, label: '조회 전용' },
-  { id: 'geochang', name: '거창군', serviceName: '그린씽', rental: false, label: '조회 전용' },
-  { id: 'haman', name: '함안군', serviceName: '아라씽씽', rental: false, label: '조회 전용' },
+  { id: 'demo', name: '강원특별자치도 속초시', serviceName: '속초랑', rental: true, label: '공공자전거' },
+  { id: 'seoul', name: '서울특별시', serviceName: '따릉이', rental: false, label: '공공자전거' },
+  { id: 'gijang', name: '부산광역시 기장군', serviceName: '타반나', rental: false, label: '공공자전거' },
+  { id: 'daejeon', name: '대전광역시', serviceName: '타슈', rental: false, label: '공공자전거' },
+  { id: 'sejong', name: '세종특별자치시', serviceName: '어울링', rental: false, label: '공공자전거' },
+  { id: 'gongju', name: '충청남도 공주시', serviceName: '백제씽씽 공주', rental: false, label: '공공자전거' },
+  { id: 'yeosu', name: '전라남도 여수시', serviceName: '여수랑', rental: false, label: '공공자전거' },
+  { id: 'suncheon', name: '전라남도 순천시', serviceName: '온누리', rental: false, label: '공공자전거' },
+  { id: 'gyeongju', name: '경상북도 경주시', serviceName: '타실라', rental: false, label: '공공자전거' },
+  { id: 'changwon', name: '경상남도 창원시', serviceName: '누비자', rental: false, label: '공공자전거' },
+  { id: 'geochang', name: '경상남도 거창군', serviceName: '그린씽', rental: false, label: '공공자전거' },
 ] as const;
 
 export type TenantId = (typeof tenants)[number]['id'];
@@ -33,15 +26,19 @@ export type Station = MapCoordinate & {
 };
 
 export const stations: Station[] = [
-  // 한빛시 (QR 대여·반납 체험 지역 - 서울 생활권 시연용)
-  { id: 'forest', tenant: 'demo', name: '숲길 입구', address: '한빛시 성수로 103', bikes: 2, capacity: 16, latitude: 37.645, longitude: 126.958 },
-  { id: 'central', tenant: 'demo', name: '한빛 중앙공원', address: '한빛시 공원로 24', bikes: 16, capacity: 20, latitude: 37.5732, longitude: 126.9868 },
-  { id: 'gallery', tenant: 'demo', name: '문화광장', address: '한빛시 문화로 19', bikes: 11, capacity: 16, latitude: 37.5525, longitude: 126.9027 },
-  { id: 'river', tenant: 'demo', name: '물빛나루', address: '한빛시 강변로 89', bikes: null, capacity: 14, latitude: 37.5485, longitude: 127.1397 },
-  { id: 'library', tenant: 'demo', name: '한빛 도서관', address: '한빛시 책길 8', bikes: 7, capacity: 14, latitude: 37.503, longitude: 126.9196, stale: true },
-  { id: 'square', tenant: 'demo', name: '어울림광장', address: '한빛시 시민로 40', bikes: 0, capacity: 15, latitude: 37.4823, longitude: 127.0706 },
+  // 강원특별자치도 속초시 속초랑 (QR 대여·반납 연동 지역 - 10곳)
+  { id: 'central', tenant: 'demo', name: '청초호 호수공원', address: '강원 속초시 엑스포로 140', bikes: 16, capacity: 20, latitude: 38.1912, longitude: 128.5861 },
+  { id: 'forest', tenant: 'demo', name: '영랑호 범바위 입구', address: '강원 속초시 영랑호반길 170', bikes: 2, capacity: 16, latitude: 38.2218, longitude: 128.5792 },
+  { id: 'gallery', tenant: 'demo', name: '속초해수욕장 정문', address: '강원 속초시 해오름로 190', bikes: 12, capacity: 18, latitude: 38.1905, longitude: 128.6033 },
+  { id: 'square', tenant: 'demo', name: '속초고속버스터미널', address: '강원 속초시 동해대로 3988', bikes: 0, capacity: 16, latitude: 38.1909, longitude: 128.5988 },
+  { id: 'river', tenant: 'demo', name: '속초항 크루즈터미널', address: '강원 속초시 청초호반로 72', bikes: null, capacity: 14, latitude: 38.1972, longitude: 128.5994 },
+  { id: 'library', tenant: 'demo', name: '속초시립도서관', address: '강원 속초시 미시령로 3307', bikes: 7, capacity: 14, latitude: 38.2098, longitude: 128.5746, stale: true },
+  { id: 'sokcho-market', tenant: 'demo', name: '속초관광수산시장', address: '강원 속초시 중앙로147번길 16', bikes: 3, capacity: 16, latitude: 38.2044, longitude: 128.5901 },
+  { id: 'sokcho-abai', tenant: 'demo', name: '아바이마을 갯배선착장', address: '강원 속초시 청호로 122', bikes: 18, capacity: 22, latitude: 38.2022, longitude: 128.5944 },
+  { id: 'sokcho-cityhall', tenant: 'demo', name: '속초시청 앞 광장', address: '강원 속초시 중앙로 183', bikes: 9, capacity: 16, latitude: 38.207, longitude: 128.5918 },
+  { id: 'sokcho-daepo', tenant: 'demo', name: '대포항 친수광장', address: '강원 속초시 대포항희망길 53', bikes: 4, capacity: 16, latitude: 38.1742, longitude: 128.6095 },
 
-  // 서울특별시 따릉이 (36곳 - 시연용 주요 역세권·한강·도심 전역 분포)
+  // 서울특별시 따릉이 (39곳 - 시연용 주요 역세권·한강·도심 전역 분포)
   // 성동·광진·동대문
   { id: 'seoul-forest', tenant: 'seoul', name: '서울숲 입구', address: '서울 성동구 서울숲길 18', bikes: 17, capacity: 20, latitude: 37.544, longitude: 127.0385 },
   { id: 'seoul-station', tenant: 'seoul', name: '뚝섬역 2번출구', address: '서울 성동구 아차산로 18', bikes: 8, capacity: 16, latitude: 37.5476, longitude: 127.0473 },
@@ -91,6 +88,11 @@ export const stations: Station[] = [
   { id: 'seoul-suyu', tenant: 'seoul', name: '수유역 6번출구', address: '서울 강북구 도봉로 328', bikes: 2, capacity: 16, latitude: 37.638, longitude: 127.0257 },
   { id: 'seoul-bulgwang', tenant: 'seoul', name: '불광역 NC백화점 앞', address: '서울 은평구 불광로 20', bikes: 6, capacity: 14, latitude: 37.6104, longitude: 126.9298 },
 
+  // 부산광역시 기장군 타반나 (3곳)
+  { id: 'gijang-osiria', tenant: 'gijang', name: '오시리아역 광장', address: '부산 기장군 기장읍 당사로 24', bikes: 14, capacity: 18, latitude: 35.1972, longitude: 129.2082 },
+  { id: 'gijang-station', tenant: 'gijang', name: '기장역 1번출구', address: '부산 기장군 기장읍 차성동로 86', bikes: 2, capacity: 14, latitude: 35.2446, longitude: 129.2188 },
+  { id: 'gijang-ilgwang', tenant: 'gijang', name: '일광해수욕장 입구', address: '부산 기장군 일광읍 삼성리 40', bikes: 11, capacity: 14, latitude: 35.2602, longitude: 129.234 },
+
   // 대전광역시 타슈 (10곳)
   { id: 'daejeon-cityhall', tenant: 'daejeon', name: '둔산동 시청역 5번출구', address: '대전 서구 둔산로 100', bikes: 16, capacity: 20, latitude: 36.3512, longitude: 127.3865 },
   { id: 'daejeon-expo', tenant: 'daejeon', name: '엑스포과학공원 한빛탑', address: '대전 유성구 대덕대로 480', bikes: 19, capacity: 24, latitude: 36.3765, longitude: 127.3881 },
@@ -109,76 +111,40 @@ export const stations: Station[] = [
   { id: 'sejong-terminal', tenant: 'sejong', name: '세종고속시외버스터미널', address: '세종 갈매로 37-12', bikes: 12, capacity: 16, latitude: 36.4704, longitude: 127.2798 },
   { id: 'sejong-bridge', tenant: 'sejong', name: '이응다리(금강보행교) 남측', address: '세종 보람동 628', bikes: 3, capacity: 16, latitude: 36.4809, longitude: 127.2896 },
 
-  // 창원시 누비자 (4곳)
-  { id: 'changwon-yongji', tenant: 'changwon', name: '용지호수공원 정문', address: '경남 창원시 의창구 용지로 169', bikes: 15, capacity: 20, latitude: 35.2356, longitude: 128.6817 },
-  { id: 'changwon-square', tenant: 'changwon', name: '창원광장 시청 앞', address: '경남 창원시 성산구 중앙대로 151', bikes: 3, capacity: 16, latitude: 35.2279, longitude: 128.6811 },
-  { id: 'changwon-sangnam', tenant: 'changwon', name: '상남분수광장', address: '경남 창원시 성산구 마디미로 28', bikes: 18, capacity: 22, latitude: 35.2225, longitude: 128.6844 },
-  { id: 'changwon-station', tenant: 'changwon', name: '창원중앙역 광장', address: '경남 창원시 의창구 상남로 383', bikes: 2, capacity: 16, latitude: 35.2528, longitude: 128.6989 },
+  // 충청남도 공주시 백제씽씽 공주 (2곳)
+  { id: 'gongju-gongsanseong', tenant: 'gongju', name: '공산성 금서루 앞', address: '충남 공주시 웅진로 280', bikes: 12, capacity: 16, latitude: 36.4628, longitude: 127.1264 },
+  { id: 'gongju-sin', tenant: 'gongju', name: '신관공원 금강둔치', address: '충남 공주시 전막1길 25', bikes: 2, capacity: 14, latitude: 36.4718, longitude: 127.1235 },
 
-  // 경주시 타실라 (4곳)
+  // 전라남도 여수시 여수랑 (3곳)
+  { id: 'yeosu-expo', tenant: 'yeosu', name: '여수엑스포역 광장', address: '전남 여수시 망양로 2', bikes: 16, capacity: 20, latitude: 34.753, longitude: 127.7484 },
+  { id: 'yeosu-yisunsin', tenant: 'yeosu', name: '이순신광장 앞', address: '전남 여수시 중앙동 385-6', bikes: 3, capacity: 16, latitude: 34.7393, longitude: 127.7347 },
+  { id: 'yeosu-ungcheon', tenant: 'yeosu', name: '웅천친수공원 해변', address: '전남 여수시 웅천남4로 17', bikes: 11, capacity: 16, latitude: 34.7495, longitude: 127.6746 },
+
+  // 전라남도 순천시 온누리 (3곳)
+  { id: 'suncheon-garden', tenant: 'suncheon', name: '순천만국가정원 동문', address: '전남 순천시 국가정원1호길 47', bikes: 15, capacity: 18, latitude: 34.9288, longitude: 127.5094 },
+  { id: 'suncheon-station', tenant: 'suncheon', name: '순천역 광장', address: '전남 순천시 팔마로 135', bikes: 2, capacity: 14, latitude: 34.9457, longitude: 127.5034 },
+  { id: 'suncheon-lake', tenant: 'suncheon', name: '조례호수공원', address: '전남 순천시 왕지4길 14', bikes: 8, capacity: 14, latitude: 34.9604, longitude: 127.5236 },
+
+  // 경상북도 경주시 타실라 (4곳)
   { id: 'gyeongju-hwangridan', tenant: 'gyeongju', name: '황리단길 대릉원 입구', address: '경북 경주시 포석로 1080', bikes: 17, capacity: 20, latitude: 35.838, longitude: 129.2096 },
   { id: 'gyeongju-cheomseongdae', tenant: 'gyeongju', name: '첨성대 동부사적지', address: '경북 경주시 인왕동 839-1', bikes: 2, capacity: 16, latitude: 35.8347, longitude: 129.219 },
   { id: 'gyeongju-donggung', tenant: 'gyeongju', name: '동궁과 월지 매표소 앞', address: '경북 경주시 원화로 102', bikes: 12, capacity: 16, latitude: 35.8348, longitude: 129.2266 },
   { id: 'gyeongju-bomun', tenant: 'gyeongju', name: '보문호수 수상공연장', address: '경북 경주시 보문로 424', bikes: 5, capacity: 14, latitude: 35.8453, longitude: 129.282 },
 
-  // 전주시 전주 꽃싱이 (3곳)
-  { id: 'jeonju-hanok', tenant: 'jeonju', name: '전주한옥마을 경기전 앞', address: '전북 전주시 완산구 태조로 44', bikes: 14, capacity: 18, latitude: 35.8154, longitude: 127.1499 },
-  { id: 'jeonju-station', tenant: 'jeonju', name: '전주역 첫마중길', address: '전북 전주시 덕진구 동부대로 680', bikes: 2, capacity: 14, latitude: 35.8498, longitude: 127.1618 },
-  { id: 'jeonju-deokjin', tenant: 'jeonju', name: '덕진공원 연화정', address: '전북 전주시 덕진구 권삼득로 390', bikes: 9, capacity: 14, latitude: 35.8482, longitude: 127.1213 },
+  // 경상남도 창원시 누비자 (4곳)
+  { id: 'changwon-yongji', tenant: 'changwon', name: '용지호수공원 정문', address: '경남 창원시 의창구 용지로 169', bikes: 15, capacity: 20, latitude: 35.2356, longitude: 128.6817 },
+  { id: 'changwon-square', tenant: 'changwon', name: '창원광장 시청 앞', address: '경남 창원시 성산구 중앙대로 151', bikes: 3, capacity: 16, latitude: 35.2279, longitude: 128.6811 },
+  { id: 'changwon-sangnam', tenant: 'changwon', name: '상남분수광장', address: '경남 창원시 성산구 마디미로 28', bikes: 18, capacity: 22, latitude: 35.2225, longitude: 128.6844 },
+  { id: 'changwon-station', tenant: 'changwon', name: '창원중앙역 광장', address: '경남 창원시 의창구 상남로 383', bikes: 2, capacity: 16, latitude: 35.2528, longitude: 128.6989 },
 
-  // 여수시 여수랑 (3곳)
-  { id: 'yeosu-expo', tenant: 'yeosu', name: '여수엑스포역 광장', address: '전남 여수시 망양로 2', bikes: 16, capacity: 20, latitude: 34.753, longitude: 127.7484 },
-  { id: 'yeosu-yisunsin', tenant: 'yeosu', name: '이순신광장 앞', address: '전남 여수시 중앙동 385-6', bikes: 3, capacity: 16, latitude: 34.7393, longitude: 127.7347 },
-  { id: 'yeosu-ungcheon', tenant: 'yeosu', name: '웅천친수공원 해변', address: '전남 여수시 웅천남4로 17', bikes: 11, capacity: 16, latitude: 34.7495, longitude: 127.6746 },
-
-  // 순천시 온누리 (3곳)
-  { id: 'suncheon-garden', tenant: 'suncheon', name: '순천만국가정원 동문', address: '전남 순천시 국가정원1호길 47', bikes: 15, capacity: 18, latitude: 34.9288, longitude: 127.5094 },
-  { id: 'suncheon-station', tenant: 'suncheon', name: '순천역 광장', address: '전남 순천시 팔마로 135', bikes: 2, capacity: 14, latitude: 34.9457, longitude: 127.5034 },
-  { id: 'suncheon-lake', tenant: 'suncheon', name: '조례호수공원', address: '전남 순천시 왕지4길 14', bikes: 8, capacity: 14, latitude: 34.9604, longitude: 127.5236 },
-
-  // 부산 기장군 타반나 (3곳)
-  { id: 'gijang-osiria', tenant: 'gijang', name: '오시리아역 광장', address: '부산 기장군 기장읍 당사로 24', bikes: 14, capacity: 18, latitude: 35.1972, longitude: 129.2082 },
-  { id: 'gijang-station', tenant: 'gijang', name: '기장역 1번출구', address: '부산 기장군 기장읍 차성동로 86', bikes: 2, capacity: 14, latitude: 35.2446, longitude: 129.2188 },
-  { id: 'gijang-ilgwang', tenant: 'gijang', name: '일광해수욕장 입구', address: '부산 기장군 일광읍 삼성리 40', bikes: 11, capacity: 14, latitude: 35.2602, longitude: 129.234 },
-
-  // 김해시 타고가야 (2곳)
-  { id: 'gimhae-suro', tenant: 'gimhae', name: '수로왕릉역 2번출구', address: '경남 김해시 김해대로 2246', bikes: 13, capacity: 16, latitude: 35.2323, longitude: 128.8726 },
-  { id: 'gimhae-yeonji', tenant: 'gimhae', name: '연지공원역 앞', address: '경남 김해시 금관대로 1368', bikes: 3, capacity: 14, latitude: 35.2496, longitude: 128.8689 },
-
-  // 원주시 e바퀴로 (3곳)
-  { id: 'wonju-station', tenant: 'wonju', name: '원주역 광장', address: '강원 원주시 북원로 1860', bikes: 15, capacity: 18, latitude: 37.3585, longitude: 127.9126 },
-  { id: 'wonju-innovation', tenant: 'wonju', name: '원주혁신도시 미리내공원', address: '강원 원주시 반곡동 1898', bikes: 2, capacity: 14, latitude: 37.3266, longitude: 127.9813 },
-  { id: 'wonju-hangji', tenant: 'wonju', name: '원주천 행구수변공원', address: '강원 원주시 행구동 1488', bikes: 9, capacity: 14, latitude: 37.3435, longitude: 127.9598 },
-
-  // 보령시 달려보령 (2곳)
-  { id: 'boryeong-daecheon', tenant: 'boryeong', name: '대천해수욕장 머드광장', address: '충남 보령시 머드로 123', bikes: 14, capacity: 18, latitude: 36.3065, longitude: 126.5162 },
-  { id: 'boryeong-station', tenant: 'boryeong', name: '대천역 광장', address: '충남 보령시 대해로 116', bikes: 2, capacity: 14, latitude: 36.3404, longitude: 126.588 },
-
-  // 홍성·예산 내포씽 (2곳)
-  { id: 'naepo-gov', tenant: 'naepo', name: '충남도청 남문 광장', address: '충남 홍성군 홍북읍 충남대로 21', bikes: 12, capacity: 16, latitude: 36.6588, longitude: 126.6728 },
-  { id: 'naepo-hongye', tenant: 'naepo', name: '홍예공원 입구', address: '충남 홍성군 홍북읍 홍예공원로 10', bikes: 3, capacity: 14, latitude: 36.6542, longitude: 126.6634 },
-
-  // 공주시 백제씽씽 공주 (2곳)
-  { id: 'gongju-gongsanseong', tenant: 'gongju', name: '공산성 금서루 앞', address: '충남 공주시 웅진로 280', bikes: 12, capacity: 16, latitude: 36.4628, longitude: 127.1264 },
-  { id: 'gongju-sin', tenant: 'gongju', name: '신관공원 금강둔치', address: '충남 공주시 전막1길 25', bikes: 2, capacity: 14, latitude: 36.4718, longitude: 127.1235 },
-
-  // 부여군 백제씽씽 부여 (2곳)
-  { id: 'buyeo-gungnamji', tenant: 'buyeo', name: '궁남지 주차장 입구', address: '충남 부여군 부여읍 궁남로 52', bikes: 13, capacity: 16, latitude: 36.2704, longitude: 126.9124 },
-  { id: 'buyeo-busosanseong', tenant: 'buyeo', name: '부소산성 정문', address: '충남 부여군 부여읍 부소로 31', bikes: 3, capacity: 14, latitude: 36.2886, longitude: 126.9125 },
-
-  // 거창군 그린씽 (2곳)
+  // 경상남도 거창군 그린씽 (2곳)
   { id: 'geochang-office', tenant: 'geochang', name: '거창군청 앞 광장', address: '경남 거창군 거창읍 중앙로 103', bikes: 11, capacity: 14, latitude: 35.6867, longitude: 127.9095 },
   { id: 'geochang-changpowon', tenant: 'geochang', name: '거창창포원 입구', address: '경남 거창군 남상면 창포원길 21-1', bikes: 2, capacity: 14, latitude: 35.6544, longitude: 127.9636 },
-
-  // 함안군 아라씽씽 (2곳)
-  { id: 'haman-gaya', tenant: 'haman', name: '함안군청 가야읍 광장', address: '경남 함안군 가야읍 말산로 1', bikes: 11, capacity: 14, latitude: 35.2725, longitude: 128.4065 },
-  { id: 'haman-museum', tenant: 'haman', name: '함안박물관 말이산고분군', address: '경남 함안군 가야읍 고분길 153-31', bikes: 2, capacity: 14, latitude: 35.2654, longitude: 128.4044 },
 ];
 
 export function stationCount(station: Station) {
   if (station.bikes === null) return '수량 확인 불가';
-  const label = tenantFor(station.tenant).rental ? '대여 가능' : '공개 재고';
-  return label + ' ' + station.bikes + '대';
+  return '대여 가능 ' + station.bikes + '대';
 }
 
 export function tenantFor(id: TenantId) {

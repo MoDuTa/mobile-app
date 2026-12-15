@@ -14,10 +14,11 @@ export type MapTile = { key: string; left: number; top: number };
 export type TileLayer = { level: number; tiles: MapTile[] };
 
 export const seoulCenter = { latitude: 37.5508, longitude: 126.977 };
-export const koreaCenter = { latitude: 36.28, longitude: 128.02 };
+export const sokchoCenter = { latitude: 38.202, longitude: 128.591 };
+export const koreaCenter = { latitude: 36.4, longitude: 127.85 };
 export const nationalZoomThreshold = 9.2;
-export const nationalOverviewZoom = 6.45;
-const minZoom = 6.0;
+export const nationalOverviewZoom = 7.0;
+const minZoom = 7.0;
 const maxZoom = 18;
 export const tileSize = 256;
 const initialViewport = { width: 0, height: 0 };
@@ -33,28 +34,47 @@ export function project({ latitude, longitude }: MapCoordinate): Point {
 }
 
 const defaultCamera = { ...project(seoulCenter), zoom: 11.2 };
-const northwest = project({ latitude: 39.2, longitude: 124.2 });
-const southeast = project({ latitude: 32.8, longitude: 131.5 });
+const northwest = project({ latitude: 39.0, longitude: 125.6 });
+const southeast = project({ latitude: 33.6, longitude: 130.0 });
 
 function worldSize(zoom: number) {
   'worklet';
   return tileSize * 2 ** zoom;
 }
 
-function boundPan(camera: Camera, start: Point, regionCenter: Point): Camera {
+function clampToKorea(camera: Camera, viewport: Viewport): Camera {
   'worklet';
+  if (!viewport.width || !viewport.height) {
+    return {
+      ...camera,
+      x: clamp(camera.x, northwest.x, southeast.x),
+      y: clamp(camera.y, northwest.y, southeast.y),
+    };
+  }
+  const size = worldSize(camera.zoom);
+  const halfWidth = viewport.width / (2 * size);
+  const halfHeight = viewport.height / (2 * size);
+  const minX = northwest.x + halfWidth;
+  const maxX = southeast.x - halfWidth;
+  const minY = northwest.y + halfHeight;
+  const maxY = southeast.y - halfHeight;
   return {
     ...camera,
-    x: clamp(camera.x, Math.min(northwest.x, regionCenter.x - 0.01, start.x), Math.max(southeast.x, regionCenter.x + 0.01, start.x)),
-    y: clamp(camera.y, Math.min(northwest.y, regionCenter.y - 0.01, start.y), Math.max(southeast.y, regionCenter.y + 0.01, start.y)),
+    x: minX > maxX ? (northwest.x + southeast.x) / 2 : clamp(camera.x, minX, maxX),
+    y: minY > maxY ? (northwest.y + southeast.y) / 2 : clamp(camera.y, minY, maxY),
   };
 }
 
-function zoomAt(camera: Camera, offset: Point, nextZoom: number): Camera {
+function boundPan(camera: Camera, viewport: Viewport): Camera {
+  'worklet';
+  return clampToKorea(camera, viewport);
+}
+
+function zoomAt(camera: Camera, offset: Point, nextZoom: number, viewport: Viewport): Camera {
   'worklet';
   const zoom = clamp(nextZoom, minZoom, maxZoom);
   const change = 1 / worldSize(camera.zoom) - 1 / worldSize(zoom);
-  return { zoom, x: camera.x + offset.x * change, y: camera.y + offset.y * change };
+  return clampToKorea({ zoom, x: camera.x + offset.x * change, y: camera.y + offset.y * change }, viewport);
 }
 
 function tileLevel(zoom: number, pixelRatio: number) {
@@ -121,7 +141,6 @@ export function useMapCamera(reducedMotion: boolean) {
   }));
   const viewportOnUI = useSharedValue(initialViewport);
   const live = useSharedValue<Camera>(defaultCamera);
-  const regionCenter = useSharedValue<Point>(defaultCamera);
   const lastSnapshot = useSharedValue(frame.snapshot);
   const panActive = useSharedValue(false);
   const panStart = useSharedValue<{ camera: Camera; x: number; y: number } | null>(null);
@@ -192,7 +211,7 @@ export function useMapCamera(reducedMotion: boolean) {
         zoom: start.camera.zoom,
         x: start.camera.x - (event.translationX - start.x) / size,
         y: start.camera.y - (event.translationY - start.y) / size,
-      }, start.camera, regionCenter.get()));
+      }, viewportOnUI.get()));
     },
     onFinalize: () => {
       'worklet';
@@ -239,7 +258,7 @@ export function useMapCamera(reducedMotion: boolean) {
         return;
       }
       const requestedZoom = start.camera.zoom + Math.log2(event.scale / start.scale);
-      const next = zoomAt(start.camera, start.offset, requestedZoom);
+      const next = zoomAt(start.camera, start.offset, requestedZoom, viewportOnUI.get());
       live.set(next);
       if (next.zoom !== requestedZoom) {
         pinchStart.set({ ...start, camera: next, scale: event.scale });
@@ -254,13 +273,12 @@ export function useMapCamera(reducedMotion: boolean) {
       'worklet';
       const current = live.get();
       const pending = target.get();
-      const sameCenter = pending?.x === current.x && pending?.y === current.y;
-      const fromZoom = point || sameCenter ? pending?.zoom ?? current.zoom : current.zoom;
+      const fromZoom = pending ? pending.zoom : current.zoom;
       const desiredZoom = targetZoom !== undefined ? targetZoom : fromZoom + step;
-      const next = { ...(point ?? current), zoom: clamp(desiredZoom, minZoom, maxZoom) };
+      const rawNext = { ...(point ?? current), zoom: clamp(desiredZoom, minZoom, maxZoom) };
+      const next = clampToKorea(rawNext, viewportOnUI.get());
       let jump = false;
       if (recenter && point) {
-        regionCenter.set(point);
         const offset = screenOffset(point, current);
         const { width, height } = viewportOnUI.get();
         jump = Math.abs(offset.x) > width * 2 || Math.abs(offset.y) > height * 2;
