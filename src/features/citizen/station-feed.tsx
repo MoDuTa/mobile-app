@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type Context as ReactContext, type ReactNode } from 'react';
 import { stations, type Station } from './data';
 
 export type MileageRule = { action: 'rent' | 'return'; points: number; enabled: boolean };
@@ -83,15 +83,21 @@ function subscribeToDemoStations(receive: Parameters<Subscribe>[0]) {
   const epoch = Date.now();
   const startedAt = performance.now();
   let timer: ReturnType<typeof setTimeout>;
+  let lastPeriod = -1;
+  let cachedStations: readonly LiveStation[] = stations;
 
   function publish() {
     const serverTime = epoch + performance.now() - startedAt;
     const period = Math.floor(serverTime / refreshInterval);
     const mileageRefreshAt = (period + 1) * refreshInterval;
+    if (period !== lastPeriod) {
+      lastPeriod = period;
+      cachedStations = stations.map((station) => ({ ...station, mileage: rulesForStation(station, period) }));
+    }
     receive({
       serverTime,
       mileageRefreshAt,
-      stations: stations.map((station) => ({ ...station, mileage: rulesForStation(station, period) })),
+      stations: cachedStations,
     });
     timer = setTimeout(publish, Math.min(30_000, Math.ceil(mileageRefreshAt - serverTime)));
   }
@@ -108,11 +114,24 @@ export function mileageRefresh(snapshot?: StationSnapshot, elapsed = 0): Mileage
   return { status: 'ready', remainingSeconds: Math.ceil(remaining / 1000) };
 }
 
-const Context = createContext<{ stations: readonly LiveStation[]; refresh: MileageRefresh }>({ stations, refresh: { status: 'checking' } });
+type FeedFrame = { snapshot: StationSnapshot; receivedAt: number };
+type StationFeedValue = { stations: readonly LiveStation[]; refresh: MileageRefresh };
+const checkingRefresh: MileageRefresh = { status: 'checking' };
+const readyRefresh: MileageRefresh = { status: 'ready', remainingSeconds: 0 };
+const refreshingState: MileageRefresh = { status: 'refreshing' };
+
+const stationFeedContextHost = globalThis as typeof globalThis & {
+  __modutaStationFeedContext?: ReactContext<StationFeedValue>;
+  __modutaStationFrameContext?: ReactContext<FeedFrame | undefined>;
+};
+const Context = (stationFeedContextHost.__modutaStationFeedContext ??= createContext<StationFeedValue>({
+  stations,
+  refresh: checkingRefresh,
+}));
+const FrameContext = (stationFeedContextHost.__modutaStationFrameContext ??= createContext<FeedFrame | undefined>(undefined));
 
 export function StationFeedProvider({ children, subscribe = subscribeToDemoStations }: { children: ReactNode; subscribe?: Subscribe }) {
-  const [frame, setFrame] = useState<{ snapshot: StationSnapshot; receivedAt: number }>();
-  const [clock, setClock] = useState(0);
+  const [frame, setFrame] = useState<FeedFrame>();
 
   useEffect(() => subscribe((snapshot) => {
     if (!Number.isFinite(snapshot.serverTime)) return;
@@ -120,18 +139,38 @@ export function StationFeedProvider({ children, subscribe = subscribeToDemoStati
     setFrame((current) => current && current.snapshot.serverTime > snapshot.serverTime ? current : { snapshot, receivedAt });
   }), [subscribe]);
 
+  const currentStations = frame?.snapshot.stations ?? stations;
+  const status = mileageRefresh(frame?.snapshot, 0).status;
+  const stableRefresh = status === 'ready' ? readyRefresh : status === 'refreshing' ? refreshingState : checkingRefresh;
+
+  // Keep feed value referentially stable so the map and markers never re-render on 1-second timer ticks.
+  const value = useMemo<StationFeedValue>(
+    () => ({ stations: currentStations, refresh: stableRefresh }),
+    [currentStations, stableRefresh],
+  );
+
+  return (
+    <FrameContext.Provider value={frame}>
+      <Context.Provider value={value}>{children}</Context.Provider>
+    </FrameContext.Provider>
+  );
+}
+
+export function useStationFeed() {
+  return useContext(Context);
+}
+
+export function useMileageCountdown(): MileageRefresh {
+  const frame = useContext(FrameContext);
+  const [clock, setClock] = useState(() => performance.now());
+
   useEffect(() => {
     const timer = setInterval(() => setClock(performance.now()), 1000);
     return () => clearInterval(timer);
   }, []);
 
   const elapsed = frame ? Math.max(0, clock - frame.receivedAt) : 0;
-  const refresh = mileageRefresh(frame?.snapshot, elapsed);
-  return <Context.Provider value={{ stations: frame?.snapshot.stations ?? stations, refresh }}>{children}</Context.Provider>;
-}
-
-export function useStationFeed() {
-  return useContext(Context);
+  return mileageRefresh(frame?.snapshot, elapsed);
 }
 
 export function mileageOffers(station: LiveStation, refresh: MileageRefresh) {

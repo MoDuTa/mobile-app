@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { router } from 'expo-router';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -10,7 +11,7 @@ import { readMapLocation, type LocationIssue } from './map-location';
 import { StationPeek, useReducedMotion } from './map-motion';
 import { initialMapZoom, nationalZoomThreshold } from './naver-map-config';
 import { BrandChip, BrandEmblem, brandForTenant } from './regional-brands';
-import { mileageSummary, useStationFeed, type LiveStation, type MileageSummary } from './station-feed';
+import { mileageSummary, useMileageCountdown, useStationFeed, type LiveStation, type MileageSummary } from './station-feed';
 import { arrearsTotal, open, useCitizen, useClock, type Screen } from './session';
 import { Button, Card, color, Copy, Empty, Field, Icon, InfoRow, MenuRow, Page, TextLine, type IconName } from './ui';
 import { type } from './typography';
@@ -34,7 +35,21 @@ export function MapHome() {
   const [locationIssue, setLocationIssue] = useState<LocationIssue>();
   const locationRequest = useRef(false);
   const initialLocationRequested = useRef(false);
+  const handledFocusSeq = useRef(0);
   useEffect(() => () => { locationRequest.current = false; }, []);
+
+  useEffect(() => {
+    const req = state.mapFocusRequest;
+    if (!req || req.seq === handledFocusSeq.current) return;
+    const target = mapStations.find((station) => station.id === req.stationId);
+    if (!target) return;
+    handledFocusSeq.current = req.seq;
+    const timer = setTimeout(() => {
+      mapRef.current?.moveTo(target, 15.2);
+      setSelection({ id: target.id, open: true });
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [mapStations, state.mapFocusRequest]);
 
   const isNationalView = zoomState.zoom < nationalZoomThreshold;
   const selected = mapStations.find((station) => station.id === selection?.id);
@@ -53,11 +68,6 @@ export function MapHome() {
   }, []);
 
   const selectedMileage = selected ? mileageSummary(selected, refresh) : undefined;
-  const countdown = refresh.status === 'ready'
-    ? Math.floor(refresh.remainingSeconds / 60).toString().padStart(2, '0') + ':' + (refresh.remainingSeconds % 60).toString().padStart(2, '0')
-    : undefined;
-  const refreshLabel = countdown ? '마일리지 갱신'
-    : refresh.status === 'refreshing' ? '마일리지 갱신 중' : '마일리지 갱신 시각 확인 중';
   const rideElapsed = state.ride ? Math.max(0, now - state.ride.started) : 0;
   const rideMinutes = Math.floor(rideElapsed / 60_000);
   const rideSeconds = Math.floor(rideElapsed / 1_000) % 60;
@@ -116,11 +126,7 @@ export function MapHome() {
             <Icon name="search" size={21} tint={color.muted} />
             <Copy style={styles.searchText}>대여소·지역·서비스(따릉이, 속초랑) 검색</Copy>
           </Pressable>
-          <View pointerEvents="none" style={styles.refreshTimer}>
-            <Icon name="clock" size={14} />
-            <Copy style={styles.refreshLabel}>{refreshLabel}</Copy>
-            {countdown ? <Copy style={styles.refreshTime}>{countdown}</Copy> : null}
-          </View>
+          <MileageRefreshBadge />
         </View>
       </SafeAreaView>
 
@@ -193,6 +199,22 @@ export function MapHome() {
     </GestureHandlerRootView>
   );
 }
+
+const MileageRefreshBadge = memo(function MileageRefreshBadge() {
+  const refresh = useMileageCountdown();
+  const countdown = refresh.status === 'ready'
+    ? Math.floor(refresh.remainingSeconds / 60).toString().padStart(2, '0') + ':' + (refresh.remainingSeconds % 60).toString().padStart(2, '0')
+    : undefined;
+  const refreshLabel = countdown ? '마일리지 갱신'
+    : refresh.status === 'refreshing' ? '마일리지 갱신 중' : '마일리지 갱신 시각 확인 중';
+  return (
+    <View pointerEvents="none" style={styles.refreshTimer}>
+      <Icon name="clock" size={14} />
+      <Copy style={styles.refreshLabel}>{refreshLabel}</Copy>
+      {countdown ? <Copy style={styles.refreshTime}>{countdown}</Copy> : null}
+    </View>
+  );
+});
 
 function StationAvailability({ station }: { station: LiveStation }) {
   const hasStock = !station.stale && (station.bikes ?? 0) > 0;
@@ -268,7 +290,14 @@ export function Search() {
             title={item.name}
             detail={detail}
             leading={<BrandEmblem brand={brand} size={32} />}
-            onPress={() => { change((value) => ({ ...value, mapStationId: item.id })); open('station', item.id); }}
+            onPress={() => {
+              change((value) => ({
+                ...value,
+                mapStationId: item.id,
+                mapFocusRequest: { stationId: item.id, seq: Date.now() },
+              }));
+              router.dismissTo('/');
+            }}
           />
         );
       })

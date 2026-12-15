@@ -26,17 +26,76 @@ export type Station = MapCoordinate & {
 };
 
 export const stations: Station[] = [
-  // 강원특별자치도 속초시 속초랑 (QR 대여·반납 연동 지역 - 10곳)
+  // 강원특별자치도 속초시 속초랑 (QR 대여·반납 연동 지역 - 60곳, 시내·해변·호수·설악 권역 전역 배치)
+  // 1. 청초호 · 엑스포 · 조양동 권역 (14곳)
   { id: 'central', tenant: 'demo', name: '청초호 호수공원', address: '강원 속초시 엑스포로 140', bikes: 16, capacity: 20, latitude: 38.1912, longitude: 128.5861 },
-  { id: 'forest', tenant: 'demo', name: '영랑호 범바위 입구', address: '강원 속초시 영랑호반길 170', bikes: 2, capacity: 16, latitude: 38.2218, longitude: 128.5792 },
   { id: 'gallery', tenant: 'demo', name: '속초해수욕장 정문', address: '강원 속초시 해오름로 190', bikes: 12, capacity: 18, latitude: 38.1905, longitude: 128.6033 },
   { id: 'square', tenant: 'demo', name: '속초고속버스터미널', address: '강원 속초시 동해대로 3988', bikes: 0, capacity: 16, latitude: 38.1909, longitude: 128.5988 },
+  { id: 'sokcho-expo-tower', tenant: 'demo', name: '속초 엑스포타워 광장', address: '강원 속초시 엑스포로 72', bikes: 19, capacity: 22, latitude: 38.1932, longitude: 128.5844 },
+  { id: 'sokcho-yacht', tenant: 'demo', name: '청초호 요트마리나', address: '강원 속초시 엑스포로 109', bikes: 3, capacity: 16, latitude: 38.1948, longitude: 128.5892 },
+  { id: 'sokcho-emart', tenant: 'demo', name: '속초 이마트 정문', address: '강원 속초시 설악금강대교로 12', bikes: 14, capacity: 18, latitude: 38.1901, longitude: 128.5924 },
+  { id: 'sokcho-joyang-office', tenant: 'demo', name: '조양동 행정복지센터', address: '강원 속초시 청초호반로 176', bikes: 2, capacity: 14, latitude: 38.1879, longitude: 128.5876 },
+  { id: 'sokcho-joyang-xi', tenant: 'demo', name: '조양 자이아파트 사거리', address: '강원 속초시 조양로 125', bikes: 15, capacity: 20, latitude: 38.1856, longitude: 128.5912 },
+  { id: 'sokcho-joyang-hyundai', tenant: 'demo', name: '조양 현대아파트 입구', address: '강원 속초시 동해대로 4065', bikes: 8, capacity: 16, latitude: 38.1886, longitude: 128.5955 },
+  { id: 'sokcho-joyang-booyoung', tenant: 'demo', name: '조양 부영아파트 앞', address: '강원 속초시 새마을길 48', bikes: 1, capacity: 16, latitude: 38.1842, longitude: 128.5848 },
+  { id: 'sokcho-beach-south', tenant: 'demo', name: '속초해수욕장 남문', address: '강원 속초시 해오름로 152', bikes: 17, capacity: 20, latitude: 38.1872, longitude: 128.6041 },
+  { id: 'sokcho-beach-eye', tenant: 'demo', name: '속초아이 대관람차 광장', address: '강원 속초시 청호해안길 2', bikes: 21, capacity: 24, latitude: 38.1924, longitude: 128.6026 },
+  { id: 'sokcho-oeongchi-port', tenant: 'demo', name: '외옹치항 방파제 입구', address: '강원 속초시 외옹치항길 28', bikes: 4, capacity: 14, latitude: 38.1836, longitude: 128.6062 },
+  { id: 'sokcho-badahyanggi', tenant: 'demo', name: '외옹치 바다향기로 입구', address: '강원 속초시 대포항길 186', bikes: 11, capacity: 16, latitude: 38.1812, longitude: 128.6074 },
+
+  // 2. 중앙동 · 동명동 · 금호동 · 아바이마을 권역 (12곳)
   { id: 'river', tenant: 'demo', name: '속초항 크루즈터미널', address: '강원 속초시 청초호반로 72', bikes: null, capacity: 14, latitude: 38.1972, longitude: 128.5994 },
-  { id: 'library', tenant: 'demo', name: '속초시립도서관', address: '강원 속초시 미시령로 3307', bikes: 7, capacity: 14, latitude: 38.2098, longitude: 128.5746, stale: true },
   { id: 'sokcho-market', tenant: 'demo', name: '속초관광수산시장', address: '강원 속초시 중앙로147번길 16', bikes: 3, capacity: 16, latitude: 38.2044, longitude: 128.5901 },
   { id: 'sokcho-abai', tenant: 'demo', name: '아바이마을 갯배선착장', address: '강원 속초시 청호로 122', bikes: 18, capacity: 22, latitude: 38.2022, longitude: 128.5944 },
   { id: 'sokcho-cityhall', tenant: 'demo', name: '속초시청 앞 광장', address: '강원 속초시 중앙로 183', bikes: 9, capacity: 16, latitude: 38.207, longitude: 128.5918 },
+  { id: 'sokcho-intercity', tenant: 'demo', name: '속초시외버스터미널', address: '강원 속초시 장안로 16', bikes: 2, capacity: 18, latitude: 38.2107, longitude: 128.5924 },
+  { id: 'sokcho-dongmyeong', tenant: 'demo', name: '동명항 활어센터 앞', address: '강원 속초시 영금정로 33', bikes: 16, capacity: 20, latitude: 38.2116, longitude: 128.5988 },
+  { id: 'sokcho-yeonggeumjeong', tenant: 'demo', name: '영금정 전망대 입구', address: '강원 속초시 영금정로 43', bikes: 4, capacity: 16, latitude: 38.2134, longitude: 128.6001 },
+  { id: 'sokcho-lighthouse', tenant: 'demo', name: '속초등대전망대 아래', address: '강원 속초시 영금정로5길 8-28', bikes: 13, capacity: 16, latitude: 38.2145, longitude: 128.5986 },
+  { id: 'sokcho-rodeo', tenant: 'demo', name: '속초 로데오거리 중앙', address: '강원 속초시 로데오1길 18', bikes: 1, capacity: 16, latitude: 38.2054, longitude: 128.5921 },
+  { id: 'sokcho-postoffice', tenant: 'demo', name: '속초우체국 사거리', address: '강원 속초시 중앙로 146', bikes: 11, capacity: 16, latitude: 38.2036, longitude: 128.5878 },
+  { id: 'sokcho-suhyup', tenant: 'demo', name: '속초수협 공판장 앞', address: '강원 속초시 중앙부두길 56', bikes: 7, capacity: 14, latitude: 38.2041, longitude: 128.5948 },
+  { id: 'sokcho-cheongho-beach', tenant: 'demo', name: '청호해수욕장 입구', address: '강원 속초시 청호해안길 75', bikes: 15, capacity: 18, latitude: 38.1995, longitude: 128.5978 },
+
+  // 3. 영랑호 · 영랑동 · 장사동 · 교동 권역 (14곳)
+  { id: 'forest', tenant: 'demo', name: '영랑호 범바위 입구', address: '강원 속초시 영랑호반길 170', bikes: 2, capacity: 16, latitude: 38.2218, longitude: 128.5792 },
+  { id: 'library', tenant: 'demo', name: '속초시립도서관', address: '강원 속초시 미시령로 3307', bikes: 7, capacity: 14, latitude: 38.2098, longitude: 128.5746, stale: true },
+  { id: 'sokcho-canoe', tenant: 'demo', name: '영랑호 카누경기장', address: '강원 속초시 영랑호반길 115', bikes: 17, capacity: 20, latitude: 38.2179, longitude: 128.5831 },
+  { id: 'sokcho-lake-bridge', tenant: 'demo', name: '영랑호수윗길 북측', address: '강원 속초시 영랑호반길 245', bikes: 3, capacity: 16, latitude: 38.2268, longitude: 128.5812 },
+  { id: 'sokcho-hwarang', tenant: 'demo', name: '영랑호 화랑도체험장', address: '강원 속초시 영랑호반길 320', bikes: 12, capacity: 16, latitude: 38.2252, longitude: 128.5728 },
+  { id: 'sokcho-yeongnang-coast', tenant: 'demo', name: '영랑해안길 산책로', address: '강원 속초시 영랑해안길 149', bikes: 14, capacity: 18, latitude: 38.2234, longitude: 128.5936 },
+  { id: 'sokcho-deungdae-beach', tenant: 'demo', name: '등대해수욕장 광장', address: '강원 속초시 영랑해안길 101', bikes: 2, capacity: 18, latitude: 38.2188, longitude: 128.5964 },
+  { id: 'sokcho-jangsa-port', tenant: 'demo', name: '장사항 어촌체험마을', address: '강원 속초시 장사항해안길 58', bikes: 16, capacity: 20, latitude: 38.2348, longitude: 128.5866 },
+  { id: 'sokcho-sajin-port', tenant: 'demo', name: '사진항 방파제 입구', address: '강원 속초시 영랑해안길 215', bikes: 5, capacity: 14, latitude: 38.2294, longitude: 128.5898 },
+  { id: 'sokcho-gyodong-office', tenant: 'demo', name: '교동 행정복지센터', address: '강원 속초시 교동로 52', bikes: 13, capacity: 16, latitude: 38.2016, longitude: 128.5812 },
+  { id: 'sokcho-medical', tenant: 'demo', name: '속초의료원 정문', address: '강원 속초시 영랑호반길 3', bikes: 2, capacity: 16, latitude: 38.2134, longitude: 128.5865 },
+  { id: 'sokcho-gyodong-food', tenant: 'demo', name: '교동 먹거리단지 입구', address: '강원 속초시 먹거리4길 18', bikes: 19, capacity: 22, latitude: 38.1984, longitude: 128.5784 },
+  { id: 'sokcho-gyodong-hanshin', tenant: 'demo', name: '교동 한신더휴 아파트 앞', address: '강원 속초시 청대로 285', bikes: 6, capacity: 16, latitude: 38.2048, longitude: 128.5772 },
+  { id: 'sokcho-highschool', tenant: 'demo', name: '속초고등학교 정문', address: '강원 속초시 교동로 112', bikes: 1, capacity: 16, latitude: 38.2066, longitude: 128.5836 },
+
+  // 4. 노학동 · 척산온천 · 설악동 권역 (10곳)
+  { id: 'sokcho-stadium', tenant: 'demo', name: '속초종합운동장 정문', address: '강원 속초시 미시령로 3110', bikes: 15, capacity: 20, latitude: 38.2012, longitude: 128.5628 },
+  { id: 'sokcho-museum', tenant: 'demo', name: '속초시립박물관 입구', address: '강원 속초시 신흥2길 16', bikes: 12, capacity: 16, latitude: 38.2068, longitude: 128.5504 },
+  { id: 'sokcho-cheoksan-spa', tenant: 'demo', name: '척산온천 휴양촌 앞', address: '강원 속초시 관광로 327', bikes: 3, capacity: 16, latitude: 38.1986, longitude: 128.5452 },
+  { id: 'sokcho-footbath', tenant: 'demo', name: '척산족욕공원 광장', address: '강원 속초시 관광로 277', bikes: 16, capacity: 18, latitude: 38.1962, longitude: 128.5508 },
+  { id: 'sokcho-nohak-office', tenant: 'demo', name: '노학동 행정복지센터', address: '강원 속초시 미시령로 3212', bikes: 8, capacity: 16, latitude: 38.2038, longitude: 128.5678 },
+  { id: 'sokcho-sorano', tenant: 'demo', name: '한화리조트 설악 쏘라노', address: '강원 속초시 미시령로2983번길 111', bikes: 18, capacity: 22, latitude: 38.2112, longitude: 128.5456 },
+  { id: 'sokcho-waterpia', tenant: 'demo', name: '설악워터피아 입구', address: '강원 속초시 미시령로2983번길 88', bikes: 2, capacity: 18, latitude: 38.2089, longitude: 128.5418 },
+  { id: 'sokcho-seorak-gate', tenant: 'demo', name: '설악산 소공원 진입광장', address: '강원 속초시 설악산로 833', bikes: 14, capacity: 20, latitude: 38.1726, longitude: 128.4986 },
+  { id: 'sokcho-seorak-b', tenant: 'demo', name: '설악동 B지구 상가 앞', address: '강원 속초시 설악산로 470', bikes: 4, capacity: 16, latitude: 38.1695, longitude: 128.5324 },
+  { id: 'sokcho-ssangcheon', tenant: 'demo', name: '쌍천 자전거도로 입구', address: '강원 속초시 설악산로 240', bikes: 11, capacity: 16, latitude: 38.1668, longitude: 128.5642 },
+
+  // 5. 대포동 · 대포항 · 도문동 · 물치 권역 (10곳)
   { id: 'sokcho-daepo', tenant: 'demo', name: '대포항 친수광장', address: '강원 속초시 대포항희망길 53', bikes: 4, capacity: 16, latitude: 38.1742, longitude: 128.6095 },
+  { id: 'sokcho-daepo-market', tenant: 'demo', name: '대포항 수산시장 입구', address: '강원 속초시 대포항희망길 68', bikes: 17, capacity: 20, latitude: 38.1761, longitude: 128.6084 },
+  { id: 'sokcho-daepo-office', tenant: 'demo', name: '대포동 행정복지센터', address: '강원 속초시 대포항길 62', bikes: 9, capacity: 14, latitude: 38.1732, longitude: 128.6024 },
+  { id: 'sokcho-haemaji', tenant: 'demo', name: '설악해맞이공원 광장', address: '강원 속초시 동해대로 3664', bikes: 15, capacity: 18, latitude: 38.1648, longitude: 128.6104 },
+  { id: 'sokcho-mulchi', tenant: 'demo', name: '내물치 방파제 입구', address: '강원 속초시 대포항길 12', bikes: 2, capacity: 14, latitude: 38.1618, longitude: 128.6112 },
+  { id: 'sokcho-ramada', tenant: 'demo', name: '대포항 라마다호텔 앞', address: '강원 속초시 대포항희망길 106', bikes: 13, capacity: 16, latitude: 38.1778, longitude: 128.6088 },
+  { id: 'sokcho-domun', tenant: 'demo', name: '상도문 돌담마을 입구', address: '강원 속초시 도문길 82', bikes: 11, capacity: 16, latitude: 38.1754, longitude: 128.5736 },
+  { id: 'sokcho-hadomun', tenant: 'demo', name: '하도문 쌈채마을 정류장', address: '강원 속초시 설악산로 112', bikes: 3, capacity: 14, latitude: 38.1684, longitude: 128.5872 },
+  { id: 'sokcho-industrial', tenant: 'demo', name: '속초농공단지 사거리', address: '강원 속초시 농공단지길 24', bikes: 14, capacity: 16, latitude: 38.1794, longitude: 128.5942 },
+  { id: 'sokcho-ic', tenant: 'demo', name: '속초IC 환승정류장', address: '강원 속초시 미시령로 2950', bikes: 2, capacity: 16, latitude: 38.1942, longitude: 128.5698 },
 
   // 서울특별시 따릉이 (39곳 - 시연용 주요 역세권·한강·도심 전역 분포)
   // 성동·광진·동대문

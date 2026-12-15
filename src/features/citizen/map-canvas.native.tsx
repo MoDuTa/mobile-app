@@ -4,9 +4,9 @@ import type {
   NaverMapViewRef,
   Region,
 } from '@mj-studio/react-native-naver-map';
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { StyleSheet, TurboModuleRegistry, View } from 'react-native';
-import { seoulCenter, type MapCoordinate } from './map-camera';
+import { koreaCenter, seoulCenter, type MapCoordinate } from './map-camera';
 import { MapCanvasFallback } from './map-canvas-fallback';
 import type { MapCanvasProps, MapCanvasRef } from './map-canvas-types';
 import {
@@ -52,6 +52,11 @@ function getNativeNaverMapModule(): NaverMapModule | null {
   return cachedNaverMapModule;
 }
 
+// Naver Mobile SDK uses a 512dp base tile scale (1 zoom level lower than 256px Web Mercator / VWorld).
+const nativeZoomOffset = 1;
+const toNativeZoom = (normalizedZoom: number) => normalizedZoom - nativeZoomOffset;
+const fromNativeZoom = (nativeZoom: number) => nativeZoom + nativeZoomOffset;
+
 function regionToBounds(region?: Region): MapBounds | undefined {
   if (!region) return undefined;
   return {
@@ -62,7 +67,7 @@ function regionToBounds(region?: Region): MapBounds | undefined {
   };
 }
 
-export const MapCanvas = forwardRef<MapCanvasRef, MapCanvasProps>(function NativeNaverMapCanvas(props, ref) {
+export const MapCanvas = memo(forwardRef<MapCanvasRef, MapCanvasProps>(function NativeNaverMapCanvas(props, ref) {
   const {
     stations,
     refresh,
@@ -107,11 +112,15 @@ export const MapCanvas = forwardRef<MapCanvasRef, MapCanvasProps>(function Nativ
 
   const animateTo = useCallback((coordinate: MapCoordinate, targetZoom?: number) => {
     const clampedZoom = Math.max(minMapZoom, Math.min(maxMapZoom, targetZoom ?? cameraRef.current.zoom));
-    cameraRef.current = { latitude: coordinate.latitude, longitude: coordinate.longitude, zoom: clampedZoom };
+    // Near full zoom-out, gently pull camera inside South Korea center so zooming out from Seoul frames the whole country.
+    const t = clampedZoom <= minMapZoom + 0.5 ? Math.max(0, Math.min(1, (minMapZoom + 0.5 - clampedZoom) / 0.5)) : 0;
+    const latitude = coordinate.latitude + (koreaCenter.latitude - coordinate.latitude) * t * 0.65;
+    const longitude = coordinate.longitude + (koreaCenter.longitude - coordinate.longitude) * t * 0.65;
+    cameraRef.current = { latitude, longitude, zoom: clampedZoom };
     mapRef.current?.animateCameraTo({
-      latitude: coordinate.latitude,
-      longitude: coordinate.longitude,
-      zoom: clampedZoom,
+      latitude,
+      longitude,
+      zoom: toNativeZoom(clampedZoom),
       duration: reducedMotion ? 0 : 280,
       easing: 'EaseOut',
     });
@@ -120,7 +129,7 @@ export const MapCanvas = forwardRef<MapCanvasRef, MapCanvasProps>(function Nativ
   useImperativeHandle(ref, () => ({
     zoomBy: (delta: number) => {
       const current = cameraRef.current;
-      animateTo({ latitude: current.latitude, longitude: current.longitude }, current.zoom + delta);
+      animateTo({ latitude: current.latitude, longitude: current.longitude }, current.zoom + delta * 0.95);
     },
     moveTo: (coordinate: MapCoordinate, targetZoom?: number) => {
       animateTo(coordinate, targetZoom ?? 13.5);
@@ -147,8 +156,13 @@ export const MapCanvas = forwardRef<MapCanvasRef, MapCanvasProps>(function Nativ
 
   const { NaverMapView, NaverMapMarkerOverlay } = naverSdk;
 
+  const handleCameraChanged = (event: Camera & { region: Region }) => {
+    const nextZoom = event.zoom !== undefined ? fromNativeZoom(event.zoom) : cameraRef.current.zoom;
+    cameraRef.current = { latitude: event.latitude, longitude: event.longitude, zoom: nextZoom };
+  };
+
   const handleCameraIdle = (event: Camera & { region: Region }) => {
-    const nextZoom = event.zoom ?? cameraRef.current.zoom;
+    const nextZoom = event.zoom !== undefined ? fromNativeZoom(event.zoom) : cameraRef.current.zoom;
     cameraRef.current = { latitude: event.latitude, longitude: event.longitude, zoom: nextZoom };
     setZoom(nextZoom);
     setBounds(regionToBounds(event.region));
@@ -163,10 +177,10 @@ export const MapCanvas = forwardRef<MapCanvasRef, MapCanvasProps>(function Nativ
       initialCamera={{
         latitude: seoulCenter.latitude,
         longitude: seoulCenter.longitude,
-        zoom: initialMapZoom,
+        zoom: toNativeZoom(initialMapZoom),
       }}
-      minZoom={minMapZoom}
-      maxZoom={maxMapZoom}
+      minZoom={toNativeZoom(minMapZoom)}
+      maxZoom={toNativeZoom(maxMapZoom)}
       extent={{
         latitude: southKoreaExtent.south,
         longitude: southKoreaExtent.west,
@@ -190,13 +204,14 @@ export const MapCanvas = forwardRef<MapCanvasRef, MapCanvasProps>(function Nativ
       isTiltGesturesEnabled={false}
       isRotateGesturesEnabled={false}
       locationOverlay={location ? { isVisible: true, position: location } : { isVisible: false }}
+      onCameraChanged={handleCameraChanged}
       onCameraIdle={handleCameraIdle}
       onTapMap={onClearSelection}
     >
       {isNationalView
         ? nationalMarkers.map(({ brand, count }) => {
-            const width = compactNational ? 114 : 134;
-            const height = compactNational ? 50 : 58;
+            const width = compactNational ? 132 : 152;
+            const height = compactNational ? 64 : 72;
             return (
               <NaverMapMarkerOverlay
                 key={`brand-${brand.id}`}
@@ -225,8 +240,8 @@ export const MapCanvas = forwardRef<MapCanvasRef, MapCanvasProps>(function Nativ
         : stationGroups.map((group) => {
             if (group.stations.length > 1) {
               const clusterBrand = brandForTenant(group.dominantTenant);
-              const width = 96;
-              const height = 74;
+              const width = 112;
+              const height = 88;
               return (
                 <NaverMapMarkerOverlay
                   key={group.id}
@@ -277,9 +292,45 @@ export const MapCanvas = forwardRef<MapCanvasRef, MapCanvasProps>(function Nativ
             const hasStock = !station.stale && (station.bikes ?? 0) > 0;
             const brand = brandForTenant(station.tenant);
             const pinAccent = brand.primary;
-            const width = 96;
-            const height = 74;
 
+            // Use GPU-cached native image + native caption/subCaption for unselected pins (60fps with 100+ stations).
+            if (!markerSelected) {
+              const countLabel = station.bikes === null ? '확인 중' : `${station.bikes}대`;
+              const captionText = badgeOffer ? `${countLabel} · ${badgeOffer.label}` : countLabel;
+              return (
+                <NaverMapMarkerOverlay
+                  key={station.id}
+                  latitude={station.latitude}
+                  longitude={station.longitude}
+                  image={brand.logo}
+                  width={34}
+                  height={34}
+                  alpha={hasStock ? 1 : 0.45}
+                  anchor={{ x: 0.5, y: 0.5 }}
+                  zIndex={20}
+                  isHideCollidedCaptions
+                  isHideCollidedSymbols
+                  caption={{
+                    text: captionText,
+                    color: badgeOffer ? (isReturnBadge ? '#245B79' : color.amber) : hasStock ? brand.ink : color.muted,
+                    haloColor: color.white,
+                    textSize: 11.5,
+                    align: 'Bottom',
+                    offset: 2,
+                  }}
+                  subCaption={{
+                    text: brand.brandName,
+                    color: brand.primary,
+                    haloColor: color.white,
+                    textSize: 10,
+                  }}
+                  onTap={() => onSelectStation(station.id)}
+                />
+              );
+            }
+
+            const width = 112;
+            const height = 88;
             return (
               <NaverMapMarkerOverlay
                 key={station.id}
@@ -288,11 +339,11 @@ export const MapCanvas = forwardRef<MapCanvasRef, MapCanvasProps>(function Nativ
                 anchor={{ x: 0.5, y: 0.5 }}
                 width={width}
                 height={height}
-                zIndex={markerSelected ? 100 : 20}
+                zIndex={100}
                 onTap={() => onSelectStation(station.id)}
               >
                 <View
-                  key={`${station.id}-${markerSelected}-${station.bikes}-${badgeOffer?.label ?? ''}`}
+                  key={`${station.id}-selected-${station.bikes}-${badgeOffer?.label ?? ''}`}
                   collapsable={false}
                   style={[styles.pinBox, { width, height }]}
                 >
@@ -305,28 +356,15 @@ export const MapCanvas = forwardRef<MapCanvasRef, MapCanvasProps>(function Nativ
                   ) : <View style={styles.badgeSpacer} />}
                   <View style={[
                     styles.stationPill,
-                    hasStock && { borderColor: pinAccent, borderWidth: 1.6 },
-                    markerSelected && { backgroundColor: pinAccent, borderColor: color.white, borderWidth: 2 },
+                    { backgroundColor: pinAccent, borderColor: color.white, borderWidth: 2 },
                   ]}>
-                    <View style={!hasStock && !markerSelected ? styles.emblemMuted : undefined}>
-                      <BrandEmblem brand={brand} size={22} />
-                    </View>
-                    <Copy numberOfLines={1} style={[
-                      styles.markerText,
-                      hasStock && { color: pinAccent },
-                      markerSelected && styles.markerTextSelected,
-                    ]}>
+                    <BrandEmblem brand={brand} size={22} />
+                    <Copy numberOfLines={1} style={[styles.markerText, styles.markerTextSelected]}>
                       {station.bikes ?? '–'}
                     </Copy>
                   </View>
-                  <View style={[
-                    styles.brandTagPill,
-                    { backgroundColor: markerSelected ? pinAccent : color.white, borderColor: markerSelected ? color.white : pinAccent + '66' },
-                  ]}>
-                    <Copy numberOfLines={1} style={[
-                      styles.brandTagText,
-                      { color: markerSelected ? color.white : brand.ink },
-                    ]}>
+                  <View style={[styles.brandTagPill, { backgroundColor: pinAccent, borderColor: color.white }]}>
+                    <Copy numberOfLines={1} style={[styles.brandTagText, { color: color.white }]}>
                       {brand.brandName}
                     </Copy>
                   </View>
@@ -336,12 +374,12 @@ export const MapCanvas = forwardRef<MapCanvasRef, MapCanvasProps>(function Nativ
           })}
     </NaverMapView>
   );
-});
+}));
 
 const styles = StyleSheet.create({
-  markerCenterBottom: { alignItems: 'center', justifyContent: 'flex-end' },
-  pinBox: { alignItems: 'center', justifyContent: 'center', gap: 2 },
-  badgeSpacer: { height: 18 },
+  markerCenterBottom: { alignItems: 'center', justifyContent: 'flex-end', paddingTop: 6, paddingBottom: 2, paddingHorizontal: 4 },
+  pinBox: { alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 4, paddingHorizontal: 4 },
+  badgeSpacer: { height: 20 },
   stationPill: { minWidth: 54, height: 32, borderRadius: 16, paddingLeft: 4, paddingRight: 9, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, backgroundColor: color.white, borderWidth: 1.2, borderColor: '#CBD8D0' },
   clusterPill: { minWidth: 58, borderWidth: 1.8, paddingRight: 8 },
   emblemMuted: { opacity: 0.48 },

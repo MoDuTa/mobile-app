@@ -94,8 +94,8 @@ export function clusterStationsForZoom(
   refresh: MileageRefresh,
   bounds?: MapBounds,
 ): StationClusterGroup[] {
-  const canCluster = zoom < maxMapZoom - 1.5;
-  const thresholdPx = 68;
+  const canCluster = zoom < maxMapZoom - 2.2;
+  const thresholdPx = 82;
   const buckets: { x: number; y: number; stations: LiveStation[] }[] = [];
 
   for (const station of stations) {
