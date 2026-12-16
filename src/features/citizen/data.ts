@@ -1,8 +1,8 @@
 import type { MapCoordinate } from './map-camera';
+import { daejeonMockStations, seoulMockStations } from './mock-stations';
 
 export const tenants = [
-  { id: 'demo', name: '강원특별자치도 속초시', serviceName: '속초랑', rental: true, label: '공공자전거' },
-  { id: 'seoul', name: '서울특별시', serviceName: '따릉이', rental: false, label: '공공자전거' },
+  { id: 'seoul', name: '서울특별시', serviceName: '따릉이', rental: true, label: '공공자전거' },
   { id: 'gijang', name: '부산광역시 기장군', serviceName: '타반나', rental: false, label: '공공자전거' },
   { id: 'daejeon', name: '대전광역시', serviceName: '타슈', rental: false, label: '공공자전거' },
   { id: 'sejong', name: '세종특별자치시', serviceName: '어울링', rental: false, label: '공공자전거' },
@@ -26,19 +26,7 @@ export type Station = MapCoordinate & {
 };
 
 export const stations: Station[] = [
-  // 강원특별자치도 속초시 속초랑 (QR 대여·반납 연동 지역 - 10곳)
-  { id: 'central', tenant: 'demo', name: '청초호 호수공원', address: '강원 속초시 엑스포로 140', bikes: 16, capacity: 20, latitude: 38.1912, longitude: 128.5861 },
-  { id: 'forest', tenant: 'demo', name: '영랑호 범바위 입구', address: '강원 속초시 영랑호반길 170', bikes: 2, capacity: 16, latitude: 38.2218, longitude: 128.5792 },
-  { id: 'gallery', tenant: 'demo', name: '속초해수욕장 정문', address: '강원 속초시 해오름로 190', bikes: 12, capacity: 18, latitude: 38.1905, longitude: 128.6033 },
-  { id: 'square', tenant: 'demo', name: '속초고속버스터미널', address: '강원 속초시 동해대로 3988', bikes: 0, capacity: 16, latitude: 38.1909, longitude: 128.5988 },
-  { id: 'river', tenant: 'demo', name: '속초항 크루즈터미널', address: '강원 속초시 청초호반로 72', bikes: null, capacity: 14, latitude: 38.1972, longitude: 128.5994 },
-  { id: 'library', tenant: 'demo', name: '속초시립도서관', address: '강원 속초시 미시령로 3307', bikes: 7, capacity: 14, latitude: 38.2098, longitude: 128.5746, stale: true },
-  { id: 'sokcho-market', tenant: 'demo', name: '속초관광수산시장', address: '강원 속초시 중앙로147번길 16', bikes: 3, capacity: 16, latitude: 38.2044, longitude: 128.5901 },
-  { id: 'sokcho-abai', tenant: 'demo', name: '아바이마을 갯배선착장', address: '강원 속초시 청호로 122', bikes: 18, capacity: 22, latitude: 38.2022, longitude: 128.5944 },
-  { id: 'sokcho-cityhall', tenant: 'demo', name: '속초시청 앞 광장', address: '강원 속초시 중앙로 183', bikes: 9, capacity: 16, latitude: 38.207, longitude: 128.5918 },
-  { id: 'sokcho-daepo', tenant: 'demo', name: '대포항 친수광장', address: '강원 속초시 대포항희망길 53', bikes: 4, capacity: 16, latitude: 38.1742, longitude: 128.6095 },
-
-  // 서울특별시 따릉이 (39곳 - 시연용 주요 역세권·한강·도심 전역 분포)
+  // 서울특별시 따릉이 (주요 거점 39곳 + 전역 확장 281곳 = 총 320곳)
   // 성동·광진·동대문
   { id: 'seoul-forest', tenant: 'seoul', name: '서울숲 입구', address: '서울 성동구 서울숲길 18', bikes: 17, capacity: 20, latitude: 37.544, longitude: 127.0385 },
   { id: 'seoul-station', tenant: 'seoul', name: '뚝섬역 2번출구', address: '서울 성동구 아차산로 18', bikes: 8, capacity: 16, latitude: 37.5476, longitude: 127.0473 },
@@ -87,13 +75,14 @@ export const stations: Station[] = [
   { id: 'seoul-nowon', tenant: 'seoul', name: '노원역 4번출구', address: '서울 노원구 상계로 69', bikes: 14, capacity: 18, latitude: 37.6551, longitude: 127.0613 },
   { id: 'seoul-suyu', tenant: 'seoul', name: '수유역 6번출구', address: '서울 강북구 도봉로 328', bikes: 2, capacity: 16, latitude: 37.638, longitude: 127.0257 },
   { id: 'seoul-bulgwang', tenant: 'seoul', name: '불광역 NC백화점 앞', address: '서울 은평구 불광로 20', bikes: 6, capacity: 14, latitude: 37.6104, longitude: 126.9298 },
+  ...seoulMockStations,
 
   // 부산광역시 기장군 타반나 (3곳)
   { id: 'gijang-osiria', tenant: 'gijang', name: '오시리아역 광장', address: '부산 기장군 기장읍 당사로 24', bikes: 14, capacity: 18, latitude: 35.1972, longitude: 129.2082 },
   { id: 'gijang-station', tenant: 'gijang', name: '기장역 1번출구', address: '부산 기장군 기장읍 차성동로 86', bikes: 2, capacity: 14, latitude: 35.2446, longitude: 129.2188 },
   { id: 'gijang-ilgwang', tenant: 'gijang', name: '일광해수욕장 입구', address: '부산 기장군 일광읍 삼성리 40', bikes: 11, capacity: 14, latitude: 35.2602, longitude: 129.234 },
 
-  // 대전광역시 타슈 (10곳)
+  // 대전광역시 타슈 (주요 거점 10곳 + 전역 확장 110곳 = 총 120곳)
   { id: 'daejeon-cityhall', tenant: 'daejeon', name: '둔산동 시청역 5번출구', address: '대전 서구 둔산로 100', bikes: 16, capacity: 20, latitude: 36.3512, longitude: 127.3865 },
   { id: 'daejeon-expo', tenant: 'daejeon', name: '엑스포과학공원 한빛탑', address: '대전 유성구 대덕대로 480', bikes: 19, capacity: 24, latitude: 36.3765, longitude: 127.3881 },
   { id: 'daejeon-arboretum', tenant: 'daejeon', name: '한밭수목원 서원 입구', address: '대전 서구 둔산대로 169', bikes: 2, capacity: 18, latitude: 36.3688, longitude: 127.388 },
@@ -104,6 +93,7 @@ export const stations: Station[] = [
   { id: 'daejeon-eunhaeng', tenant: 'daejeon', name: '은행동 으능정이 거리', address: '대전 중구 중앙로 170', bikes: 12, capacity: 16, latitude: 36.3282, longitude: 127.4272 },
   { id: 'daejeon-seodaejeon', tenant: 'daejeon', name: '서대전네거리역 2번출구', address: '대전 중구 계룡로 882', bikes: 6, capacity: 14, latitude: 36.3227, longitude: 127.4121 },
   { id: 'daejeon-worldcup', tenant: 'daejeon', name: '대전월드컵경기장역', address: '대전 유성구 월드컵대로 32', bikes: 4, capacity: 14, latitude: 36.3653, longitude: 127.3249 },
+  ...daejeonMockStations,
 
   // 세종특별자치시 어울링 (4곳)
   { id: 'sejong-lake', tenant: 'sejong', name: '세종호수공원 중앙광장', address: '세종 다솜로 216', bikes: 16, capacity: 20, latitude: 36.4986, longitude: 127.2719 },
@@ -151,7 +141,7 @@ export function tenantFor(id: TenantId) {
   return tenants.find((tenant) => tenant.id === id) ?? tenants[0];
 }
 
-export const bikeTenant: TenantId = 'demo';
+export const bikeTenant: TenantId = 'seoul';
 
 export function isDemoBike(id: string | undefined): id is string {
   return !!id && /^01234[567]$/.test(id);

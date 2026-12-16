@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type Context as ReactContext, type ReactNode } from 'react';
 import { stations, type Station } from './data';
 
 export type MileageRule = { action: 'rent' | 'return'; points: number; enabled: boolean };
@@ -40,17 +40,11 @@ function rulesForStation(station: Station, period: number): readonly MileageRule
   const alt = (period + stationHash(station.id)) % 2 === 1;
   const bikes = station.bikes;
 
-  if (station.id === 'forest') {
-    return [{ action: 'return', points: alt ? 350 : 500, enabled: true }];
-  }
-  if (station.id === 'square') {
-    return [{ action: 'return', points: alt ? 300 : 400, enabled: true }];
-  }
-  if (station.id === 'central') {
-    return [{ action: 'rent', points: alt ? 250 : 300, enabled: true }];
-  }
   if (station.id === 'seoul-gangnam' || station.id === 'daejeon-station') {
     return [{ action: 'return', points: alt ? 350 : 400, enabled: true }];
+  }
+  if (station.id === 'seoul-yeouinaru' || station.id === 'seoul-hongdae' || station.id === 'daejeon-expo') {
+    return [{ action: 'rent', points: alt ? 250 : 300, enabled: true }];
   }
 
   // Surplus stations -> reward renting bikes out
@@ -69,8 +63,8 @@ function rulesForStation(station: Station, period: number): readonly MileageRule
     return [{ action: 'return', points: alt ? 150 : 200, enabled: true }];
   }
 
-  // Balanced stock (5~10 bikes): either no bonus or a single mild directional incentive
-  if (balancedNeutralStations.has(station.id)) {
+  // Balanced stock (5~10 bikes): mix of neutral stations and mild single-direction incentives
+  if (balancedNeutralStations.has(station.id) || (stationHash(station.id) % 5) < 2) {
     return [];
   }
 
@@ -83,15 +77,21 @@ function subscribeToDemoStations(receive: Parameters<Subscribe>[0]) {
   const epoch = Date.now();
   const startedAt = performance.now();
   let timer: ReturnType<typeof setTimeout>;
+  let lastPeriod = -1;
+  let cachedStations: readonly LiveStation[] = stations;
 
   function publish() {
     const serverTime = epoch + performance.now() - startedAt;
     const period = Math.floor(serverTime / refreshInterval);
     const mileageRefreshAt = (period + 1) * refreshInterval;
+    if (period !== lastPeriod) {
+      lastPeriod = period;
+      cachedStations = stations.map((station) => ({ ...station, mileage: rulesForStation(station, period) }));
+    }
     receive({
       serverTime,
       mileageRefreshAt,
-      stations: stations.map((station) => ({ ...station, mileage: rulesForStation(station, period) })),
+      stations: cachedStations,
     });
     timer = setTimeout(publish, Math.min(30_000, Math.ceil(mileageRefreshAt - serverTime)));
   }
@@ -108,17 +108,73 @@ export function mileageRefresh(snapshot?: StationSnapshot, elapsed = 0): Mileage
   return { status: 'ready', remainingSeconds: Math.ceil(remaining / 1000) };
 }
 
-const Context = createContext<{ stations: readonly LiveStation[]; refresh: MileageRefresh }>({ stations, refresh: { status: 'checking' } });
+type FeedFrame = { snapshot: StationSnapshot; receivedAt: number };
+type StationFeedValue = { stations: readonly LiveStation[]; refresh: MileageRefresh };
+const checkingRefresh: MileageRefresh = { status: 'checking' };
+const readyRefresh: MileageRefresh = { status: 'ready', remainingSeconds: 0 };
+const refreshingState: MileageRefresh = { status: 'refreshing' };
+
+const stationFeedContextHost = globalThis as typeof globalThis & {
+  __modutaStationFeedContext?: ReactContext<StationFeedValue>;
+  __modutaStationFrameContext?: ReactContext<FeedFrame | undefined>;
+};
+const Context = (stationFeedContextHost.__modutaStationFeedContext ??= createContext<StationFeedValue>({
+  stations,
+  refresh: checkingRefresh,
+}));
+const FrameContext = (stationFeedContextHost.__modutaStationFrameContext ??= createContext<FeedFrame | undefined>(undefined));
 
 export function StationFeedProvider({ children, subscribe = subscribeToDemoStations }: { children: ReactNode; subscribe?: Subscribe }) {
-  const [frame, setFrame] = useState<{ snapshot: StationSnapshot; receivedAt: number }>();
-  const [clock, setClock] = useState(0);
+  const [frame, setFrame] = useState<FeedFrame>();
+  const [status, setStatus] = useState<MileageRefresh['status']>('checking');
 
   useEffect(() => subscribe((snapshot) => {
     if (!Number.isFinite(snapshot.serverTime)) return;
     const receivedAt = performance.now();
-    setFrame((current) => current && current.snapshot.serverTime > snapshot.serverTime ? current : { snapshot, receivedAt });
+    setFrame((current) => {
+      if (current && current.snapshot.serverTime > snapshot.serverTime) return current;
+      setStatus(mileageRefresh(snapshot, 0).status);
+      return { snapshot, receivedAt };
+    });
   }), [subscribe]);
+
+  // Transition shared refresh status only at expiration boundaries (mileageRefreshAt or snapshotMaxAge), avoiding 1-second re-renders.
+  useEffect(() => {
+    if (!frame) return;
+    const { snapshot, receivedAt } = frame;
+    if (mileageRefresh(snapshot, 0).status !== 'ready') return;
+    const remaining = snapshot.mileageRefreshAt - snapshot.serverTime;
+    const nextBoundaryMs = Math.max(0, Math.min(remaining, snapshotMaxAge) + 50);
+    const timer = setTimeout(() => {
+      const elapsed = Math.max(0, performance.now() - receivedAt);
+      setStatus(mileageRefresh(snapshot, elapsed).status);
+    }, nextBoundaryMs);
+    return () => clearTimeout(timer);
+  }, [frame]);
+
+  const currentStations = frame?.snapshot.stations ?? stations;
+  const stableRefresh = status === 'ready' ? readyRefresh : status === 'refreshing' ? refreshingState : checkingRefresh;
+
+  // Keep feed value referentially stable so the map and markers never re-render on 1-second timer ticks.
+  const value = useMemo<StationFeedValue>(
+    () => ({ stations: currentStations, refresh: stableRefresh }),
+    [currentStations, stableRefresh],
+  );
+
+  return (
+    <FrameContext.Provider value={frame}>
+      <Context.Provider value={value}>{children}</Context.Provider>
+    </FrameContext.Provider>
+  );
+}
+
+export function useStationFeed() {
+  return useContext(Context);
+}
+
+export function useMileageCountdown(): MileageRefresh {
+  const frame = useContext(FrameContext);
+  const [clock, setClock] = useState(() => performance.now());
 
   useEffect(() => {
     const timer = setInterval(() => setClock(performance.now()), 1000);
@@ -126,12 +182,7 @@ export function StationFeedProvider({ children, subscribe = subscribeToDemoStati
   }, []);
 
   const elapsed = frame ? Math.max(0, clock - frame.receivedAt) : 0;
-  const refresh = mileageRefresh(frame?.snapshot, elapsed);
-  return <Context.Provider value={{ stations: frame?.snapshot.stations ?? stations, refresh }}>{children}</Context.Provider>;
-}
-
-export function useStationFeed() {
-  return useContext(Context);
+  return mileageRefresh(frame?.snapshot, elapsed);
 }
 
 export function mileageOffers(station: LiveStation, refresh: MileageRefresh) {

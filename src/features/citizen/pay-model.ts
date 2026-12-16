@@ -46,7 +46,7 @@ export function paymentTenant(payment: Payment) {
 }
 
 export function payEnabled(tenant: string) {
-  return tenant === bikeTenant || tenant === 'seoul';
+  return tenant === bikeTenant;
 }
 
 export function cardLabel(card: PayCard) {

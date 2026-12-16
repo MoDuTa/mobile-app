@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type Context as ReactContext, type ReactNode } from 'react';
 import { productFor, type Product } from './city-passes';
 import { bikeTenant, isDemoBike } from './data';
 import { demoOveragePolicy, overageFee, payEnabled, paymentTenant, payTermsVersion, type ConfirmedCard, type Debt, type PayCard, type Payment } from './pay-model';
@@ -35,19 +35,22 @@ export const demoStartingMileage = 300_000;
 
 export type Demo = {
   startingMileage: number;
-  mapStationId: string; member: boolean; consent: boolean; rememberMe: boolean; balance: number;
+  mapStationId: string;
+  mapFocusRequest?: { stationId: string; seq: number };
+  member: boolean; consent: boolean; rememberMe: boolean; balance: number;
   cards: PayCard[]; defaultCardId?: string; debts: Debt[];
   passes: Pass[]; payments: Payment[]; unlock: Unlock | null; ride: Ride | null;
   trips: Trip[]; reports: DemoReport[];
 };
 const initial: Demo = {
   startingMileage: demoStartingMileage, balance: demoStartingMileage,
-  mapStationId: 'central', member: false, consent: false, rememberMe: false, cards: [], debts: [],
+  mapStationId: 'seoul-gwanghwamun', member: false, consent: false, rememberMe: false, cards: [], debts: [],
   passes: [], payments: [], unlock: null, ride: null, trips: [], reports: [],
 };
 const key = 'moduta-citizen-demo-v1';
 export type Session = { state: Demo; ready: boolean; change: (action: (value: Demo) => Demo) => void };
-const Context = createContext<Session | null>(null);
+const citizenContextHost = globalThis as typeof globalThis & { __modutaCitizenContext?: ReactContext<Session | null> };
+const Context = (citizenContextHost.__modutaCitizenContext ??= createContext<Session | null>(null));
 
 export function CitizenProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<Demo>(initial);
@@ -65,7 +68,7 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
           const previousStartingMileage = restored.startingMileage ?? 300;
           const balance = (restored.balance ?? previousStartingMileage) + (demoStartingMileage - previousStartingMileage);
           setState({
-            ...initial, ...restored, startingMileage: demoStartingMileage, balance, debts,
+            ...initial, ...restored, mapFocusRequest: undefined, startingMileage: demoStartingMileage, balance, debts,
             payments: (restored.payments ?? []).map((payment) => normalizePayment(payment, debts, restored.passes)),
             member, consent: member && restored.consent === true, rememberMe: member,
           });
@@ -83,7 +86,8 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready) return;
     const member = state.member && state.rememberMe;
-    const saved = { ...state, member, consent: member && state.consent, rememberMe: member };
+    const { mapFocusRequest: _ignored, ...persistable } = state;
+    const saved = { ...persistable, member, consent: member && state.consent, rememberMe: member };
     void AsyncStorage.setItem(key, JSON.stringify(saved)).catch(() => undefined);
   }, [ready, state]);
 

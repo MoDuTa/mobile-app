@@ -50,17 +50,6 @@ export const cityServices: Service[] = [
     ],
   },
   {
-    id: 'demo', city: '강원특별자치도 속초시', name: '속초랑', area: '강원',
-    mode: 'pass',
-    purchase: '속초랑 이용권을 구매한 뒤 속초시 공영자전거의 QR을 스캔해 대여해요.',
-    surcharge: '기본 60분을 넘기면 5분당 200원이 추가돼요.',
-    offers: [
-      { code: 'day', name: '1일 이용권', price: 1000, days: 1, minutes: 60 },
-      { code: 'week', name: '7일 이용권', price: 3000, days: 7, minutes: 60 },
-      { code: 'month', name: '30일 이용권', price: 5000, days: 30, minutes: 60 },
-    ],
-  },
-  {
     id: 'gijang', city: '부산광역시 기장군', name: '타반나', area: '부산',
     source: 'https://gijang.go.kr/gijangbike/main.do', mode: 'pass',
     purchase: '타반나 앱에서 회원 가입 후 이용권을 구매하고 QR로 대여해요.',
@@ -124,7 +113,7 @@ export const cityServices: Service[] = [
 
 export const products: Product[] = cityServices.flatMap((service) => service.mode === 'pass'
   ? service.offers.map(({ code, ...offer }) => ({
-    ...offer, id: service.id === 'demo' ? code : service.id + '-' + code, tenant: service.id,
+    ...offer, id: service.id + '-' + code, tenant: service.id,
   }))
   : []);
 

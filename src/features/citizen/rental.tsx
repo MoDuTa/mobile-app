@@ -90,7 +90,7 @@ export function Rental({ id }: { id?: string }) {
         {pass ? <InfoRow label="기본 이용 시간" value={(passProduct(pass)?.minutes ?? 60) + '분'} /> : null}
       </Card>
       {due ? <Empty title="미납 요금이 있어요" description="모든 미납 요금을 납부한 뒤 새로 대여할 수 있어요." /> :
-        !pass ? <Empty title="사용할 이용권이 필요해요" description="속초랑 이용권 구매 후 자전거를 대여할 수 있어요." /> :
+        !pass ? <Empty title="사용할 이용권이 필요해요" description="따릉이 이용권 구매 후 자전거를 대여할 수 있어요." /> :
         <Card>
           <TextLine kind="heading">사용할 이용권</TextLine>
           {available.map((item) => <Button key={item.id} title={(item.id === pass.id ? '✓ ' : '') + (passProduct(item)?.name ?? '이용권')} secondary onPress={() => selectPass(item.id)} />)}
@@ -151,7 +151,7 @@ export function RideScreen() {
   const { elapsedMs, overdue } = rideTiming(ride, now);
   const warningText = overdue && styles.heroWarningText;
   return (
-    <Page title="이용 중" subtitle={'자전거 ' + ride.bike + ' · 속초랑'}>
+    <Page title="이용 중" subtitle={'자전거 ' + ride.bike + ' · 따릉이'}>
       <View style={[styles.rideHero, overdue && styles.rideHeroOverdue]}>
         <View aria-hidden style={[styles.heroIcon, overdue && styles.heroIconOverdue]}>
           {overdue ? <Copy style={styles.heroWarningMark}>!</Copy> : <Icon name="clock" tint="white" size={28} />}
@@ -188,9 +188,9 @@ export function ReturnGuide() {
   const { stations } = useStationFeed();
   const [simulator, showSimulator] = useState(false);
   const [choosingStation, setChoosingStation] = useState(false);
-  const [stationId, setStationId] = useState('central');
-  const returnStations = stations.filter((station) => station.tenant === bikeTenant);
-  const selectedStation = returnStations.find((station) => station.id === stationId);
+  const [stationId, setStationId] = useState('seoul-gwanghwamun');
+  const returnStations = stations.filter((station) => station.tenant === bikeTenant).slice(0, 20);
+  const selectedStation = returnStations.find((station) => station.id === stationId) ?? returnStations[0];
   const ride = state.ride;
   if (!ride) return <Result />;
 
@@ -203,8 +203,8 @@ export function ReturnGuide() {
   return (
     <Page title="반납 방법">
       <Card>
-        <TextLine kind="heading">1. 속초랑 대여소에 세워 주세요</TextLine>
-        <TextLine>속초시 내 속초랑 등록 대여소 어디서든 시간 제한 없이 반납할 수 있어요.</TextLine>
+        <TextLine kind="heading">1. 따릉이 대여소에 세워 주세요</TextLine>
+        <TextLine>서울시 내 따릉이 등록 대여소 어디서든 시간 제한 없이 반납할 수 있어요.</TextLine>
         <TextLine kind="heading">2. 자전거의 레버를 잠그세요</TextLine>
         <TextLine>주차 구역에서 자전거 뒷바퀴의 잠금 레버를 내려 주세요.</TextLine>
         <TextLine kind="heading">3. 반납 완료를 확인하세요</TextLine>
@@ -251,7 +251,7 @@ export function Result({ id }: { id?: string }) {
         <Chip tone={feeStatus === 'due' || feeStatus === 'processing' ? 'amber' : 'plain'}>{feeTitle}</Chip>
         {trip.fee ? <>
           <TextLine kind="amount">{won(trip.fee)}</TextLine>
-          <InfoRow label="자전거 서비스" value="강원특별자치도 속초시 · 속초랑" />
+          <InfoRow label="자전거 서비스" value="서울특별시 · 따릉이" />
         </> : null}
         {payment?.card ? <InfoRow label="결제 카드" value={cardLabel(payment.card)} /> : null}
         {feeStatus === 'processing' ? <TextLine kind="muted">결제 결과가 확인되면 이용 내역에 반영돼요.</TextLine> : null}
