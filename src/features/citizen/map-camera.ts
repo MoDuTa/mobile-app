@@ -14,7 +14,6 @@ export type MapTile = { key: string; left: number; top: number };
 export type TileLayer = { level: number; tiles: MapTile[] };
 
 export const seoulCenter = { latitude: 37.5508, longitude: 126.977 };
-export const sokchoCenter = { latitude: 38.202, longitude: 128.591 };
 export const koreaCenter = { latitude: 36.4, longitude: 127.85 };
 export const nationalZoomThreshold = 9.2;
 export const nationalOverviewZoom = 7.0;

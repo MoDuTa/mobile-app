@@ -44,7 +44,7 @@ export type Demo = {
 };
 const initial: Demo = {
   startingMileage: demoStartingMileage, balance: demoStartingMileage,
-  mapStationId: 'central', member: false, consent: false, rememberMe: false, cards: [], debts: [],
+  mapStationId: 'seoul-gwanghwamun', member: false, consent: false, rememberMe: false, cards: [], debts: [],
   passes: [], payments: [], unlock: null, ride: null, trips: [], reports: [],
 };
 const key = 'moduta-citizen-demo-v1';

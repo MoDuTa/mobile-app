@@ -40,17 +40,11 @@ function rulesForStation(station: Station, period: number): readonly MileageRule
   const alt = (period + stationHash(station.id)) % 2 === 1;
   const bikes = station.bikes;
 
-  if (station.id === 'forest') {
-    return [{ action: 'return', points: alt ? 350 : 500, enabled: true }];
-  }
-  if (station.id === 'square') {
-    return [{ action: 'return', points: alt ? 300 : 400, enabled: true }];
-  }
-  if (station.id === 'central') {
-    return [{ action: 'rent', points: alt ? 250 : 300, enabled: true }];
-  }
   if (station.id === 'seoul-gangnam' || station.id === 'daejeon-station') {
     return [{ action: 'return', points: alt ? 350 : 400, enabled: true }];
+  }
+  if (station.id === 'seoul-yeouinaru' || station.id === 'seoul-hongdae' || station.id === 'daejeon-expo') {
+    return [{ action: 'rent', points: alt ? 250 : 300, enabled: true }];
   }
 
   // Surplus stations -> reward renting bikes out
@@ -69,8 +63,8 @@ function rulesForStation(station: Station, period: number): readonly MileageRule
     return [{ action: 'return', points: alt ? 150 : 200, enabled: true }];
   }
 
-  // Balanced stock (5~10 bikes): either no bonus or a single mild directional incentive
-  if (balancedNeutralStations.has(station.id)) {
+  // Balanced stock (5~10 bikes): mix of neutral stations and mild single-direction incentives
+  if (balancedNeutralStations.has(station.id) || (stationHash(station.id) % 5) < 2) {
     return [];
   }
 

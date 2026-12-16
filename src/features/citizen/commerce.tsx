@@ -28,7 +28,7 @@ export function PassesHome() {
   return (
     <Page title="이용권" tab>
       <MenuRow title="내 이용권" icon="wallet" onPress={() => open('passes-owned')} />
-      <Field label="도시 또는 서비스 검색" placeholder="예: 서울, 따릉이, 속초랑, 누비자" value={query}
+      <Field label="도시 또는 서비스 검색" placeholder="예: 서울, 따릉이, 대전, 타슈, 누비자" value={query}
         onChangeText={setQuery} returnKeyType="search" autoCorrect={false} />
       <View style={styles.filters}>
         {serviceFilters.map((item) => (

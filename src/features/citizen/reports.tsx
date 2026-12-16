@@ -76,7 +76,7 @@ export function Report({ id }: { id?: string }) {
 
   const label = isReturn ? '반납 확인 실패' : isUnlock ? '잠금 해제 실패' : category?.title ?? '';
   const selectedStation = stations.find((station) => station.id === stationId);
-  const availableStations = stations.filter((station) => station.tenant === bikeTenant);
+  const availableStations = stations.filter((station) => station.tenant === bikeTenant).slice(0, 20);
 
   function submit() {
     const description = content.trim();

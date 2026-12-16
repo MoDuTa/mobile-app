@@ -124,7 +124,7 @@ export function MapHome() {
         <View pointerEvents="box-none" style={styles.searchControls}>
           <Pressable accessibilityRole="button" onPress={() => open('search')} style={styles.search}>
             <Icon name="search" size={21} tint={color.muted} />
-            <Copy style={styles.searchText}>대여소·지역·서비스(따릉이, 속초랑) 검색</Copy>
+            <Copy style={styles.searchText}>대여소·지역·서비스(따릉이, 타슈) 검색</Copy>
           </Pressable>
           <MileageRefreshBadge />
         </View>
@@ -271,10 +271,19 @@ export function Search() {
     const searchable = [item.name, item.address, tenant.name, tenant.serviceName, brand.brandName, brand.cityShort].join(' ').toLowerCase();
     return searchable.includes(trimmed);
   });
+  const visibleItems = items.slice(0, 40);
+  const hiddenCount = items.length - visibleItems.length;
   return (
     <Page title="대여소 검색">
-      <Field label="대여소 이름, 주소 또는 서비스" placeholder="예: 속초랑, 강남역, 따릉이, 타슈" value={query} onChangeText={setQuery} returnKeyType="search" />
-      {items.length ? items.map((item) => {
+      <Field label="대여소 이름, 주소 또는 서비스" placeholder="예: 강남역, 따릉이, 대전, 타슈" value={query} onChangeText={setQuery} returnKeyType="search" />
+      {hiddenCount > 0 ? (
+        <TextLine kind="muted">
+          {trimmed
+            ? `검색 결과 ${items.length}곳 중 상위 ${visibleItems.length}곳을 표시해요. 지역이나 역 이름을 더해 좁혀 보세요.`
+            : `전체 ${items.length}곳 중 주요 대여소 ${visibleItems.length}곳을 표시해요. 지역이나 대여소 이름으로 검색해 보세요.`}
+        </TextLine>
+      ) : null}
+      {visibleItems.length ? visibleItems.map((item) => {
         const brand = brandForTenant(item.tenant);
         const summary = mileageSummary(item, refresh);
         const mileageText = summary.offers.map((offer) => offer.label).join(' · ');
@@ -341,9 +350,9 @@ export function Policy({ id }: { id?: string }) {
     <Page title="이용·반납 안내">
       {isDemo ? (
         <Card>
-          <TextLine kind="heading">강원특별자치도 속초시 · 속초랑</TextLine>
-          <InfoRow label="초과 요금" value="기본 60분 초과 시 5분당 200원" />
-          <TextLine>속초랑 등록 대여소라면 어디서든 반납할 수 있어요.</TextLine>
+          <TextLine kind="heading">서울특별시 · 따릉이</TextLine>
+          <InfoRow label="초과 요금" value="기본 이용 시간 초과 시 5분당 200원" />
+          <TextLine>서울시 내 따릉이 등록 대여소라면 어디서든 반납할 수 있어요.</TextLine>
           <TextLine kind="muted">대여소 밖에서 잠그면 임시잠금 상태가 되고 이용 시간이 계속 흘러요.</TextLine>
         </Card>
       ) : service ? (
