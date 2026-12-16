@@ -237,6 +237,7 @@ export const MapCanvas = memo(forwardRef<MapCanvasRef, MapCanvasProps>(function 
     refresh,
     selectedId,
     location,
+    locationStale,
     reducedMotion,
     onSelectStation,
     onClearSelection,
@@ -248,6 +249,7 @@ export const MapCanvas = memo(forwardRef<MapCanvasRef, MapCanvasProps>(function 
   const naverSdk = getNativeNaverMapModule();
   const [useFallback, setUseFallback] = useState(() => !naverSdk || !clientId);
   const mapRef = useRef<NaverMapViewRef>(null);
+  const fallbackRef = useRef<MapCanvasRef>(null);
   const cameraRef = useRef<{ latitude: number; longitude: number; zoom: number }>({
     latitude: seoulCenter.latitude,
     longitude: seoulCenter.longitude,
@@ -302,13 +304,21 @@ export const MapCanvas = memo(forwardRef<MapCanvasRef, MapCanvasProps>(function 
 
   useImperativeHandle(ref, () => ({
     zoomBy: (delta: number) => {
+      if (useFallback || !naverSdk) {
+        fallbackRef.current?.zoomBy(delta);
+        return;
+      }
       const current = cameraRef.current;
       animateTo({ latitude: current.latitude, longitude: current.longitude }, current.zoom + delta * 0.95);
     },
     moveTo: (coordinate: MapCoordinate, targetZoom?: number) => {
+      if (useFallback || !naverSdk) {
+        fallbackRef.current?.moveTo(coordinate, targetZoom);
+        return;
+      }
       animateTo(coordinate, targetZoom ?? 13.5);
     },
-  }), [animateTo]);
+  }), [animateTo, naverSdk, useFallback]);
 
   const regionStationCounts = useMemo(() => computeRegionStationCounts(stations), [stations]);
   const isNationalView = zoom < nationalZoomThreshold;
@@ -325,7 +335,7 @@ export const MapCanvas = memo(forwardRef<MapCanvasRef, MapCanvasProps>(function 
   );
 
   if (useFallback || !naverSdk) {
-    return <MapCanvasFallback ref={ref} {...props} />;
+    return <MapCanvasFallback ref={fallbackRef} {...props} />;
   }
 
   const { NaverMapView, NaverMapMarkerOverlay } = naverSdk;
@@ -377,7 +387,7 @@ export const MapCanvas = memo(forwardRef<MapCanvasRef, MapCanvasProps>(function 
       isShowIndoorLevelPicker={false}
       isTiltGesturesEnabled={false}
       isRotateGesturesEnabled={false}
-      locationOverlay={location ? { isVisible: true, position: location } : { isVisible: false }}
+      locationOverlay={location && !locationStale ? { isVisible: true, position: location } : { isVisible: false }}
       onCameraChanged={handleCameraChanged}
       onCameraIdle={handleCameraIdle}
       onTapMap={onClearSelection}
