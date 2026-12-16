@@ -36,6 +36,7 @@ export function MapHome() {
   const locationRequest = useRef(false);
   const initialLocationRequested = useRef(false);
   const handledFocusSeq = useRef(0);
+  const userSelectionSeq = useRef(0);
   useEffect(() => () => { locationRequest.current = false; }, []);
 
   useEffect(() => {
@@ -43,8 +44,9 @@ export function MapHome() {
     if (!req || req.seq === handledFocusSeq.current) return;
     const target = mapStations.find((station) => station.id === req.stationId);
     if (!target) return;
-    handledFocusSeq.current = req.seq;
     const timer = setTimeout(() => {
+      handledFocusSeq.current = req.seq;
+      userSelectionSeq.current += 1;
       mapRef.current?.moveTo(target, 15.2);
       setSelection({ id: target.id, open: true });
     }, 80);
@@ -56,15 +58,20 @@ export function MapHome() {
   const stationOpen = !isNationalView && !!(selectedId && selected);
   const closeStation = useCallback(() => setSelection((value) => (value?.open ? { ...value, open: false } : value)), []);
   const handleSelectStation = useCallback((stationId: string) => {
+    userSelectionSeq.current += 1;
     setSelection({ id: stationId, open: true });
     change((value) => ({ ...value, mapStationId: stationId }));
   }, [change]);
   const handleZoomStateChange = useCallback((next: MapZoomState) => {
-    setZoomState((prev) =>
-      Math.abs(prev.zoom - next.zoom) < 0.05 && prev.canZoomIn === next.canZoomIn && prev.canZoomOut === next.canZoomOut
+    setZoomState((prev) => {
+      const sameViewMode = (prev.zoom < nationalZoomThreshold) === (next.zoom < nationalZoomThreshold);
+      return sameViewMode
+        && Math.abs(prev.zoom - next.zoom) < 0.05
+        && prev.canZoomIn === next.canZoomIn
+        && prev.canZoomOut === next.canZoomOut
         ? prev
-        : next,
-    );
+        : next;
+    });
   }, []);
 
   const selectedMileage = selected ? mileageSummary(selected, refresh) : undefined;
@@ -82,6 +89,7 @@ export function MapHome() {
   const recenterOnLocation = useCallback(async (silent = false) => {
     if (locationRequest.current) return;
     locationRequest.current = true;
+    const selectionSeqAtStart = userSelectionSeq.current;
     if (!silent) setLocating(true);
     setLocationIssue(undefined);
     const result = await readMapLocation();
@@ -93,6 +101,9 @@ export function MapHome() {
       return;
     }
     setLocation(result.coordinate);
+    if (silent && userSelectionSeq.current !== selectionSeqAtStart) {
+      return;
+    }
     closeStation();
     mapRef.current?.moveTo(result.coordinate, 14);
   }, [closeStation]);

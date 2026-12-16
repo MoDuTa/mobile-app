@@ -126,15 +126,33 @@ const FrameContext = (stationFeedContextHost.__modutaStationFrameContext ??= cre
 
 export function StationFeedProvider({ children, subscribe = subscribeToDemoStations }: { children: ReactNode; subscribe?: Subscribe }) {
   const [frame, setFrame] = useState<FeedFrame>();
+  const [status, setStatus] = useState<MileageRefresh['status']>('checking');
 
   useEffect(() => subscribe((snapshot) => {
     if (!Number.isFinite(snapshot.serverTime)) return;
     const receivedAt = performance.now();
-    setFrame((current) => current && current.snapshot.serverTime > snapshot.serverTime ? current : { snapshot, receivedAt });
+    setFrame((current) => {
+      if (current && current.snapshot.serverTime > snapshot.serverTime) return current;
+      setStatus(mileageRefresh(snapshot, 0).status);
+      return { snapshot, receivedAt };
+    });
   }), [subscribe]);
 
+  // Transition shared refresh status only at expiration boundaries (mileageRefreshAt or snapshotMaxAge), avoiding 1-second re-renders.
+  useEffect(() => {
+    if (!frame) return;
+    const { snapshot, receivedAt } = frame;
+    if (mileageRefresh(snapshot, 0).status !== 'ready') return;
+    const remaining = snapshot.mileageRefreshAt - snapshot.serverTime;
+    const nextBoundaryMs = Math.max(0, Math.min(remaining, snapshotMaxAge) + 50);
+    const timer = setTimeout(() => {
+      const elapsed = Math.max(0, performance.now() - receivedAt);
+      setStatus(mileageRefresh(snapshot, elapsed).status);
+    }, nextBoundaryMs);
+    return () => clearTimeout(timer);
+  }, [frame]);
+
   const currentStations = frame?.snapshot.stations ?? stations;
-  const status = mileageRefresh(frame?.snapshot, 0).status;
   const stableRefresh = status === 'ready' ? readyRefresh : status === 'refreshing' ? refreshingState : checkingRefresh;
 
   // Keep feed value referentially stable so the map and markers never re-render on 1-second timer ticks.

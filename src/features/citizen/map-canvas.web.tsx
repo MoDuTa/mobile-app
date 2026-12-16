@@ -60,31 +60,54 @@ function loadNaverMapsScript(clientId: string): Promise<NaverMapsNamespace> {
 
   scriptPromise = new Promise<NaverMapsNamespace>((resolve, reject) => {
     const existing = document.querySelector<HTMLScriptElement>('script[data-naver-maps="true"]');
-    if (existing) {
-      existing.addEventListener('load', () => {
-        if (window.naver?.maps?.Map) resolve(window.naver.maps);
-        else reject(new Error('naver-maps-missing'));
-      });
-      existing.addEventListener('error', () => reject(new Error('script-error')));
-      return;
-    }
+    const script = existing ?? document.createElement('script');
+    let settled = false;
 
-    const script = document.createElement('script');
-    script.src = `https://oapi.map.naver.com/openapi/v3/maps.js?ncpKeyId=${encodeURIComponent(clientId)}`;
-    script.async = true;
-    script.defer = true;
-    script.dataset.naverMaps = 'true';
-    const timeout = window.setTimeout(() => reject(new Error('script-timeout')), 6500);
-    script.onload = () => {
+    const cleanup = () => {
       window.clearTimeout(timeout);
-      if (window.naver?.maps?.Map && !authFailedFlag) resolve(window.naver.maps);
-      else reject(new Error('naver-maps-missing'));
+      script.removeEventListener('load', handleLoad);
+      script.removeEventListener('error', handleError);
     };
-    script.onerror = () => {
-      window.clearTimeout(timeout);
-      reject(new Error('script-error'));
+
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      script.remove();
+      reject(error);
     };
-    document.head.appendChild(script);
+
+    const handleLoad = () => {
+      if (settled) return;
+      if (window.naver?.maps?.Map && !authFailedFlag) {
+        settled = true;
+        cleanup();
+        resolve(window.naver.maps);
+      } else {
+        fail(new Error('naver-maps-missing'));
+      }
+    };
+
+    const handleError = () => {
+      fail(new Error('script-error'));
+    };
+
+    const timeout = window.setTimeout(() => {
+      fail(new Error('script-timeout'));
+    }, 6500);
+
+    script.addEventListener('load', handleLoad);
+    script.addEventListener('error', handleError);
+
+    if (!existing) {
+      script.src = `https://oapi.map.naver.com/openapi/v3/maps.js?ncpKeyId=${encodeURIComponent(clientId)}`;
+      script.async = true;
+      script.defer = true;
+      script.dataset.naverMaps = 'true';
+      document.head.appendChild(script);
+    } else if (window.naver?.maps?.Map && !authFailedFlag) {
+      handleLoad();
+    }
   });
 
   scriptPromise.catch(() => {
@@ -234,6 +257,8 @@ export const MapCanvas = forwardRef<MapCanvasRef, MapCanvasProps>(function WebNa
   const [bounds, setBounds] = useState<MapBounds>();
 
   const containerRef = useRef<ComponentRef<typeof View>>(null);
+  const fallbackRef = useRef<MapCanvasRef>(null);
+  const pendingMoveRef = useRef<{ coordinate: MapCoordinate; targetZoom?: number } | null>(null);
   const mapRef = useRef<NaverMapInstance | null>(null);
   const nsRef = useRef<NaverMapsNamespace | null>(null);
   const markersRef = useRef<NaverMarker[]>([]);
@@ -260,7 +285,11 @@ export const MapCanvas = forwardRef<MapCanvasRef, MapCanvasProps>(function WebNa
   const moveCamera = useCallback((coordinate: MapCoordinate, targetZoom?: number) => {
     const map = mapRef.current;
     const ns = nsRef.current;
-    if (!map || !ns) return;
+    if (!map || !ns) {
+      pendingMoveRef.current = { coordinate, targetZoom };
+      return;
+    }
+    pendingMoveRef.current = null;
     const clampedZoom = Math.max(minMapZoom, Math.min(maxMapZoom, Math.round(targetZoom ?? map.getZoom())));
     map.morph(new ns.LatLng(coordinate.latitude, coordinate.longitude), clampedZoom, {
       duration: reducedMotion ? 0 : 280,
@@ -269,6 +298,10 @@ export const MapCanvas = forwardRef<MapCanvasRef, MapCanvasProps>(function WebNa
 
   useImperativeHandle(ref, () => ({
     zoomBy: (delta: number) => {
+      if (useFallback) {
+        fallbackRef.current?.zoomBy(delta);
+        return;
+      }
       const map = mapRef.current;
       const ns = nsRef.current;
       if (!map || !ns) return;
@@ -277,9 +310,21 @@ export const MapCanvas = forwardRef<MapCanvasRef, MapCanvasProps>(function WebNa
       map.morph(map.getCenter(), nextZoom, { duration: reducedMotion ? 0 : 240 });
     },
     moveTo: (coordinate: MapCoordinate, targetZoom?: number) => {
+      if (useFallback) {
+        pendingMoveRef.current = null;
+        fallbackRef.current?.moveTo(coordinate, targetZoom);
+        return;
+      }
       moveCamera(coordinate, targetZoom ?? 14);
     },
-  }), [moveCamera, reducedMotion]);
+  }), [moveCamera, reducedMotion, useFallback]);
+
+  useEffect(() => {
+    if (!useFallback || !pendingMoveRef.current) return;
+    const pending = pendingMoveRef.current;
+    pendingMoveRef.current = null;
+    fallbackRef.current?.moveTo(pending.coordinate, pending.targetZoom);
+  }, [useFallback]);
 
   useEffect(() => {
     if (useFallback || !clientId || typeof window === 'undefined') return;
@@ -307,9 +352,16 @@ export const MapCanvas = forwardRef<MapCanvasRef, MapCanvasProps>(function WebNa
           new ns.LatLng(southKoreaExtent.north, southKoreaExtent.east),
         );
 
+        const pendingMove = pendingMoveRef.current;
+        pendingMoveRef.current = null;
+        const startCenter = pendingMove?.coordinate ?? seoulCenter;
+        const startZoom = pendingMove?.targetZoom !== undefined
+          ? Math.max(minMapZoom, Math.min(maxMapZoom, Math.round(pendingMove.targetZoom)))
+          : Math.round(initialMapZoom);
+
         const map = new ns.Map(el, {
-          center: new ns.LatLng(seoulCenter.latitude, seoulCenter.longitude),
-          zoom: Math.round(initialMapZoom),
+          center: new ns.LatLng(startCenter.latitude, startCenter.longitude),
+          zoom: startZoom,
           minZoom: minMapZoom,
           maxZoom: maxMapZoom,
           maxBounds,
@@ -497,7 +549,7 @@ export const MapCanvas = forwardRef<MapCanvasRef, MapCanvasProps>(function WebNa
   }, [location, locationStale, mapReady, useFallback]);
 
   if (useFallback) {
-    return <MapCanvasFallback ref={ref} {...props} />;
+    return <MapCanvasFallback ref={fallbackRef} {...props} />;
   }
 
   return (
