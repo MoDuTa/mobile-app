@@ -4,7 +4,7 @@ import { StyleSheet, Switch, View } from 'react-native';
 import { AuthLogin, providerLabels, SignUp } from './auth';
 import { cityServiceFor } from './city-passes';
 import { cardLabel, paymentName, paymentStatusLabels, paymentTenant } from './pay-model';
-import { arrearsTotal, demoProfile, demoStartingMileage, open, selectedCard, useCitizen } from './session';
+import { arrearsTotal, deleteCurrentMember, demoProfile, demoStartingMileage, open, selectedCard, signOutMember, useCitizen } from './session';
 import { type } from './typography';
 import { Button, Card, Chip, color, Copy, Empty, Icon, InfoRow, MenuRow, Page, TextLine, won } from './ui';
 
@@ -143,7 +143,7 @@ export function Account() {
           title="로그아웃"
           secondary
           onPress={() => {
-            change((value) => ({ ...value, member: false, consent: false, rememberMe: false, profile: undefined }));
+            change((value) => signOutMember(value));
             router.dismissTo('/profile');
           }}
         />
@@ -169,30 +169,10 @@ export function Account() {
       </Card>
       <Card>
         <TextLine kind="heading">회원 탈퇴 및 정보 삭제</TextLine>
-        <TextLine kind="muted">{blocked ? '진행 중인 이용, 결제 또는 미납이 있으면 계정 정보를 삭제할 수 없어요.' : '이 기기에 저장된 가입 계정, 이용 기록, 이용권, 포인트를 모두 삭제합니다.'}</TextLine>
-        <Button title={confirm ? '삭제 확인' : '계정 및 체험 정보 삭제'} disabled={blocked} danger={confirm} secondary={!confirm} onPress={() => {
+        <TextLine kind="muted">{blocked ? '진행 중인 이용, 결제 또는 미납이 있으면 계정 정보를 삭제할 수 없어요.' : '현재 로그인한 계정의 이용 기록, 이용권, 포인트를 이 기기에서 삭제합니다.'}</TextLine>
+        <Button title={confirm ? '삭제 확인' : '현재 계정 및 정보 삭제'} disabled={blocked} danger={confirm} secondary={!confirm} onPress={() => {
           if (!confirm) { setConfirm(true); return; }
-          change((value) => ({
-            ...value,
-            member: false,
-            consent: false,
-            rememberMe: false,
-            profile: undefined,
-            registeredAccounts: value.registeredAccounts.filter((acc) => acc.id !== profile.id),
-            socialAccounts: profile.provider === 'kakao' || profile.provider === 'naver'
-              ? { ...value.socialAccounts, [profile.provider]: undefined }
-              : value.socialAccounts,
-            cards: [],
-            defaultCardId: undefined,
-            debts: [],
-            passes: [],
-            payments: [],
-            unlock: null,
-            ride: null,
-            trips: [],
-            reports: [],
-            balance: demoStartingMileage,
-          }));
+          change((value) => deleteCurrentMember(value));
           router.dismissTo('/profile');
         }} />
       </Card>

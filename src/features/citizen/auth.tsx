@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Switch, TextInput, TouchableOpacity, View } from 'react-native';
-import { demoProfile, open, useCitizen, type AuthProvider, type MemberProfile } from './session';
+import { demoProfile, open, signInMember, signUpMember, useCitizen, type AuthProvider, type MemberProfile } from './session';
 import { font, type } from './typography';
 import { Button, Chip, color, Copy, Field, Icon, InfoRow, Page, TextLine } from './ui';
 
@@ -293,16 +293,7 @@ export function AuthLogin({ onComplete, onSignUp }: { onComplete?: () => void; o
   }, []);
 
   function completeLogin(profile: MemberProfile, keepSignedIn: boolean, registerSocial?: SocialProvider) {
-    change((value) => ({
-      ...value,
-      member: true,
-      consent: true,
-      rememberMe: keepSignedIn,
-      profile,
-      socialAccounts: registerSocial
-        ? { ...value.socialAccounts, [registerSocial]: profile }
-        : value.socialAccounts,
-    }));
+    change((value) => signInMember(value, profile, keepSignedIn, registerSocial));
     onComplete?.();
   }
 
@@ -667,24 +658,19 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
       marketingConsent: consents.marketing,
       createdAt: now,
     };
-    change((value) => ({
-      ...value,
-      member: true,
-      consent: true,
-      rememberMe: true,
+    change((value) => signUpMember(
+      value,
+      {
+        id,
+        email: normalizedEmail,
+        password,
+        name: trimmedName,
+        marketingConsent: consents.marketing,
+        createdAt: now,
+      },
       profile,
-      registeredAccounts: [
-        ...value.registeredAccounts.filter((item) => item.email.toLowerCase() !== normalizedEmail),
-        {
-          id,
-          email: normalizedEmail,
-          password,
-          name: trimmedName,
-          marketingConsent: consents.marketing,
-          createdAt: now,
-        },
-      ],
-    }));
+      true,
+    ));
     setCreatedProfile(profile);
     setStep(4);
   }
