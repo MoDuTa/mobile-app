@@ -1,16 +1,20 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { StyleSheet, Switch, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Switch, View } from 'react-native';
+import { AuthLogin, providerLabels, SignUp } from './auth';
 import { cityServiceFor } from './city-passes';
 import { cardLabel, paymentName, paymentStatusLabels, paymentTenant } from './pay-model';
-import { arrearsTotal, demoStartingMileage, open, selectedCard, useCitizen } from './session';
+import { arrearsTotal, deleteCurrentMember, demoProfile, demoStartingMileage, open, selectedCard, signOutMember, useCitizen } from './session';
 import { type } from './typography';
-import { Button, Card, Chip, color, Copy, Empty, Field, Icon, InfoRow, MenuRow, Page, TextLine, won } from './ui';
+import { Button, Card, Chip, color, Copy, Empty, Icon, InfoRow, MenuRow, Page, TextLine, won } from './ui';
+
+export { AuthLogin, AuthLogin as DemoLogin, SignUp };
 
 export function ProfileHome() {
   const { state } = useCitizen();
   const card = state.member ? selectedCard(state) : undefined;
   const due = arrearsTotal(state);
+  const profile = state.member ? (state.profile ?? demoProfile) : undefined;
   return (
     <Page title="내 정보" tab>
       <View style={profileStyles.accountPanel}>
@@ -19,17 +23,32 @@ export function ProfileHome() {
             <Icon name="user" size={23} />
           </View>
           <View style={profileStyles.identity}>
-            {state.member ? (
+            {profile ? (
               <>
-                <TextLine kind="heading">모두타 시민님</TextLine>
-                <TextLine kind="muted">모두타 · 통합 체험 계정</TextLine>
+                <View style={profileStyles.nameRow}>
+                  <TextLine kind="heading">{profile.name}님</TextLine>
+                  <Chip>{providerLabels[profile.provider]}</Chip>
+                </View>
+                <TextLine kind="muted">{profile.email}</TextLine>
               </>
             ) : (
-              <TextLine>로그인하면 이용권을 구매하고 자전거를 빌릴 수 있어요.</TextLine>
+              <>
+                <TextLine kind="heading">로그인이 필요해요</TextLine>
+                <TextLine kind="muted">카카오·네이버 간편 로그인 또는 이메일로 시작해 보세요.</TextLine>
+              </>
             )}
           </View>
         </View>
-        {!state.member ? <Button title="체험 계정 로그인" onPress={() => open('login')} /> : null}
+        {!profile ? (
+          <View style={profileStyles.authActions}>
+            <View style={profileStyles.authActionHalf}>
+              <Button title="로그인" onPress={() => open('login')} />
+            </View>
+            <View style={profileStyles.authActionHalf}>
+              <Button title="회원가입" secondary onPress={() => open('signup')} />
+            </View>
+          </View>
+        ) : null}
       </View>
       {state.ride ? <MenuRow variant="card" title="이용 중인 자전거" icon="bike" onPress={() => open('ride')} /> : null}
       <View style={profileStyles.section}>
@@ -52,76 +71,12 @@ const profileStyles = StyleSheet.create({
   accountPanel: { padding: 16, gap: 14, backgroundColor: color.soft, borderRadius: 14, marginBottom: 6 },
   accountRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   accountIcon: { width: 44, height: 44, flexShrink: 0, borderRadius: 12, backgroundColor: color.white, alignItems: 'center', justifyContent: 'center' },
-  identity: { flex: 1, minWidth: 0, gap: 3 },
+  identity: { flex: 1, minWidth: 0, gap: 4 },
+  nameRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+  authActions: { flexDirection: 'row', gap: 10 },
+  authActionHalf: { flex: 1 },
   section: { paddingTop: 4 },
   sectionTitle: { ...type.label, color: color.muted, paddingBottom: 3 },
-});
-
-export function DemoLogin({ onComplete }: { onComplete?: () => void }) {
-  const { change } = useCitizen();
-  const [id, setId] = useState('');
-  const [password, setPassword] = useState('');
-  const [rememberMe, setRememberMe] = useState(false);
-  const [consent, setConsent] = useState(false);
-  const [error, setError] = useState('');
-
-  function submit() {
-    if (!id.trim() || !password) {
-      setError('아이디와 비밀번호를 모두 입력해 주세요.');
-      return;
-    }
-    if (id.trim() !== 'admin' || password !== 'admin') {
-      setError('아이디 또는 비밀번호가 맞지 않아요.');
-      return;
-    }
-    if (!consent) {
-      setError('체험 이용 안내에 동의해 주세요.');
-      return;
-    }
-    change((value) => ({ ...value, member: true, consent, rememberMe }));
-    onComplete?.();
-  }
-
-  return (
-    <Page title="로그인">
-      <Card>
-        <Chip>체험 계정</Chip>
-        <InfoRow label="아이디" value="admin" />
-        <InfoRow label="비밀번호" value="admin" />
-        <TextLine kind="muted">이 계정에서 대여, 결제, 신고를 체험할 수 있어요.</TextLine>
-      </Card>
-      <Field label="아이디" placeholder="아이디 입력" value={id} autoCapitalize="none" autoCorrect={false}
-        autoComplete="off" onChangeText={(value) => { setId(value); setError(''); }} />
-      <Field label="비밀번호" placeholder="비밀번호 입력" value={password} secureTextEntry
-        autoCapitalize="none" autoCorrect={false} autoComplete="off" returnKeyType="go"
-        onChangeText={(value) => { setPassword(value); setError(''); }} onSubmitEditing={submit} />
-      <View style={loginStyles.remember}>
-        <View style={loginStyles.rememberText}>
-          <TextLine kind="body">자동 로그인</TextLine>
-          <TextLine kind="muted">이 기기에서 앱을 다시 열어도 로그인 상태를 유지해요.</TextLine>
-        </View>
-        <Switch accessibilityLabel="자동 로그인" value={rememberMe} onValueChange={setRememberMe}
-          trackColor={{ false: color.line, true: color.accent }} />
-      </View>
-      <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{ checked: consent }}
-        activeOpacity={0.77} onPress={() => { setConsent(!consent); setError(''); }} style={loginStyles.consent}>
-        <View style={[loginStyles.checkbox, consent && loginStyles.checked]}>
-          {consent ? <Icon name="check" size={15} tint={color.white} /> : null}
-        </View>
-        <View style={loginStyles.rememberText}><TextLine>체험 이용 안내에 동의합니다</TextLine></View>
-      </TouchableOpacity>
-      {error ? <View accessibilityLiveRegion="polite"><TextLine kind="danger">{error}</TextLine></View> : null}
-      <Button title="로그인" onPress={submit} />
-    </Page>
-  );
-}
-
-const loginStyles = StyleSheet.create({
-  remember: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 },
-  rememberText: { flex: 1, minWidth: 0 },
-  consent: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
-  checkbox: { width: 23, height: 23, flexShrink: 0, borderWidth: 1, borderColor: color.muted, borderRadius: 5, justifyContent: 'center', alignItems: 'center' },
-  checked: { backgroundColor: color.accent, borderColor: color.accent },
 });
 
 export function Records() {
@@ -156,22 +111,76 @@ export function Mileage() {
 export function Account() {
   const { state, change } = useCitizen();
   const [confirm, setConfirm] = useState(false);
+  const profile = state.profile ?? demoProfile;
   const blocked = !!state.ride || arrearsTotal(state) > 0 || state.payments.some((item) => item.status === 'pending' || item.status === 'approving' || (item.status === 'paid' && item.fulfillAt && !item.fulfilled));
+  const marketingEnabled = profile.marketingConsent;
+
+  function toggleMarketing(next: boolean) {
+    change((value) => {
+      const current = value.profile ?? demoProfile;
+      const updated = { ...current, marketingConsent: next };
+      return {
+        ...value,
+        profile: updated,
+        registeredAccounts: value.registeredAccounts.map((acc) =>
+          acc.id === current.id ? { ...acc, marketingConsent: next } : acc
+        ),
+        socialAccounts: current.provider === 'kakao' || current.provider === 'naver'
+          ? { ...value.socialAccounts, [current.provider]: updated }
+          : value.socialAccounts,
+      };
+    });
+  }
+
   return (
     <Page title="계정 설정">
       <Card>
-        <TextLine kind="heading">체험 계정</TextLine>
-        <Button title="로그아웃" secondary onPress={() => { change((value) => ({ ...value, member: false, consent: false, rememberMe: false })); router.dismissTo('/profile'); }} />
+        <TextLine kind="heading">내 계정</TextLine>
+        <InfoRow label="이름" value={profile.name} />
+        <InfoRow label="이메일" value={profile.email} />
+        <InfoRow label="로그인 방식" value={providerLabels[profile.provider]} />
+        <Button
+          title="로그아웃"
+          secondary
+          onPress={() => {
+            change((value) => signOutMember(value));
+            router.dismissTo('/profile');
+          }}
+        />
       </Card>
       <Card>
-        <TextLine kind="heading">체험 정보 삭제</TextLine>
-        <TextLine kind="muted">{blocked ? '진행 중인 이용, 결제 또는 미납이 있으면 체험 정보를 삭제할 수 없어요.' : '이 기기에 저장된 체험 기록, 이용권, 포인트를 삭제합니다.'}</TextLine>
-        <Button title={confirm ? '체험 정보 삭제 확인' : '체험 정보 삭제'} disabled={blocked} secondary onPress={() => {
+        <TextLine kind="heading">간편 로그인 연결</TextLine>
+        <InfoRow label="카카오" value={state.socialAccounts.kakao ? '연결됨' : '미연결'} />
+        <InfoRow label="네이버" value={state.socialAccounts.naver ? '연결됨' : '미연결'} />
+      </Card>
+      <Card>
+        <View style={accountStyles.toggleRow}>
+          <View style={accountStyles.toggleCopy}>
+            <TextLine kind="heading">혜택·마일리지 알림</TextLine>
+            <TextLine kind="muted">적립 혜택과 신규 지역 오픈 소식을 받아볼 수 있어요.</TextLine>
+          </View>
+          <Switch
+            accessibilityLabel="혜택·마일리지 알림"
+            value={marketingEnabled}
+            onValueChange={toggleMarketing}
+            trackColor={{ false: color.line, true: color.accent }}
+          />
+        </View>
+      </Card>
+      <Card>
+        <TextLine kind="heading">회원 탈퇴 및 정보 삭제</TextLine>
+        <TextLine kind="muted">{blocked ? '진행 중인 이용, 결제 또는 미납이 있으면 계정 정보를 삭제할 수 없어요.' : '현재 로그인한 계정의 이용 기록, 이용권, 포인트를 이 기기에서 삭제합니다.'}</TextLine>
+        <Button title={confirm ? '삭제 확인' : '현재 계정 및 정보 삭제'} disabled={blocked} danger={confirm} secondary={!confirm} onPress={() => {
           if (!confirm) { setConfirm(true); return; }
-          change((value) => ({ ...value, member: false, consent: false, rememberMe: false, cards: [], defaultCardId: undefined, debts: [], passes: [], payments: [], unlock: null, trips: [], reports: [], balance: demoStartingMileage }));
+          change((value) => deleteCurrentMember(value));
           router.dismissTo('/profile');
         }} />
       </Card>
     </Page>
   );
 }
+
+const accountStyles = StyleSheet.create({
+  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  toggleCopy: { flex: 1, minWidth: 0, gap: 3 },
+});

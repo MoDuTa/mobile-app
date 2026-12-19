@@ -5,7 +5,7 @@ import { productFor, type Product } from './city-passes';
 import { bikeTenant, isDemoBike } from './data';
 import { demoOveragePolicy, overageFee, payEnabled, paymentTenant, payTermsVersion, type ConfirmedCard, type Debt, type PayCard, type Payment } from './pay-model';
 
-export type Screen = 'search' | 'station' | 'policy' | 'login' | 'terms' | 'catalog' | 'product' | 'checkout' | 'payment' |
+export type Screen = 'search' | 'station' | 'policy' | 'login' | 'signup' | 'terms' | 'catalog' | 'product' | 'checkout' | 'payment' |
   'passes-owned' | 'scan' | 'rental' | 'unlock' | 'ride' | 'return-guide' | 'result' | 'report' | 'records' | 'mileage' | 'arrears' | 'account' | 'pay' | 'card-register';
 
 export function open(screen: Screen, id?: string, bike?: string) {
@@ -33,63 +33,334 @@ export type DemoReport = {
 };
 export const demoStartingMileage = 300_000;
 
-export type Demo = {
+export type AuthProvider = 'email' | 'kakao' | 'naver' | 'demo';
+
+export type MemberProfile = {
+  id: string;
+  name: string;
+  email: string;
+  provider: AuthProvider;
+  marketingConsent: boolean;
+  createdAt: number;
+};
+
+export type RegisteredAccount = {
+  id: string;
+  email: string;
+  password: string;
+  name: string;
+  marketingConsent: boolean;
+  createdAt: number;
+};
+
+export const demoProfile: MemberProfile = {
+  id: 'demo-admin',
+  name: '모두타 시민',
+  email: 'admin@moduta.kr',
+  provider: 'demo',
+  marketingConsent: false,
+  createdAt: 0,
+};
+
+export type MemberWorkspace = {
   startingMileage: number;
+  balance: number;
+  cards: PayCard[];
+  defaultCardId?: string;
+  debts: Debt[];
+  passes: Pass[];
+  payments: Payment[];
+  unlock: Unlock | null;
+  ride: Ride | null;
+  trips: Trip[];
+  reports: DemoReport[];
+};
+
+export function emptyWorkspace(): MemberWorkspace {
+  return {
+    startingMileage: demoStartingMileage,
+    balance: demoStartingMileage,
+    cards: [],
+    defaultCardId: undefined,
+    debts: [],
+    passes: [],
+    payments: [],
+    unlock: null,
+    ride: null,
+    trips: [],
+    reports: [],
+  };
+}
+
+export type Demo = MemberWorkspace & {
   mapStationId: string;
   mapFocusRequest?: { stationId: string; seq: number };
-  member: boolean; consent: boolean; rememberMe: boolean; balance: number;
-  cards: PayCard[]; defaultCardId?: string; debts: Debt[];
-  passes: Pass[]; payments: Payment[]; unlock: Unlock | null; ride: Ride | null;
-  trips: Trip[]; reports: DemoReport[];
+  member: boolean; consent: boolean; rememberMe: boolean;
+  profile?: MemberProfile;
+  registeredAccounts: RegisteredAccount[];
+  socialAccounts: Partial<Record<'kakao' | 'naver', MemberProfile>>;
+  memberData: Record<string, MemberWorkspace>;
 };
 const initial: Demo = {
-  startingMileage: demoStartingMileage, balance: demoStartingMileage,
-  mapStationId: 'seoul-gwanghwamun', member: false, consent: false, rememberMe: false, cards: [], debts: [],
-  passes: [], payments: [], unlock: null, ride: null, trips: [], reports: [],
+  ...emptyWorkspace(),
+  mapStationId: 'seoul-gwanghwamun', member: false, consent: false, rememberMe: false,
+  profile: undefined, registeredAccounts: [], socialAccounts: {}, memberData: {},
 };
 const key = 'moduta-citizen-demo-v1';
 export type Session = { state: Demo; ready: boolean; change: (action: (value: Demo) => Demo) => void };
 const citizenContextHost = globalThis as typeof globalThis & { __modutaCitizenContext?: ReactContext<Session | null> };
 const Context = (citizenContextHost.__modutaCitizenContext ??= createContext<Session | null>(null));
 
+function extractWorkspace(state: Demo): MemberWorkspace {
+  return {
+    startingMileage: state.startingMileage,
+    balance: state.balance,
+    cards: state.cards,
+    defaultCardId: state.defaultCardId,
+    debts: state.debts,
+    passes: state.passes,
+    payments: state.payments,
+    unlock: state.unlock,
+    ride: state.ride,
+    trips: state.trips,
+    reports: state.reports,
+  };
+}
+
+function applyWorkspace(state: Demo, workspace: MemberWorkspace): Demo {
+  return {
+    ...state,
+    startingMileage: workspace.startingMileage,
+    balance: workspace.balance,
+    cards: workspace.cards,
+    defaultCardId: workspace.defaultCardId,
+    debts: workspace.debts,
+    passes: workspace.passes,
+    payments: workspace.payments,
+    unlock: workspace.unlock,
+    ride: workspace.ride,
+    trips: workspace.trips,
+    reports: workspace.reports,
+  };
+}
+
+function normalizeWorkspace(raw: Partial<MemberWorkspace> | undefined, legacyArrears?: number): MemberWorkspace {
+  const base = emptyWorkspace();
+  if (!raw && !legacyArrears) return base;
+  const debts = raw?.debts ?? (legacyArrears ? [{ id: 'legacy-arrears', tenant: bikeTenant, amount: legacyArrears }] : []);
+  const previousStartingMileage = raw?.startingMileage ?? 300;
+  const balance = (raw?.balance ?? previousStartingMileage) + (demoStartingMileage - previousStartingMileage);
+  const passes = Array.isArray(raw?.passes) ? raw.passes : [];
+  return {
+    startingMileage: demoStartingMileage,
+    balance,
+    cards: Array.isArray(raw?.cards) ? raw.cards : [],
+    defaultCardId: raw?.defaultCardId,
+    debts,
+    passes,
+    payments: (Array.isArray(raw?.payments) ? raw.payments : []).map((payment) => normalizePayment(payment, debts, passes)),
+    unlock: raw?.unlock ?? null,
+    ride: raw?.ride ?? null,
+    trips: Array.isArray(raw?.trips) ? raw.trips : [],
+    reports: Array.isArray(raw?.reports) ? raw.reports : [],
+  };
+}
+
+function hasWorkspaceActivity(raw: Partial<MemberWorkspace> | undefined, legacyArrears?: number): boolean {
+  if (!raw && !legacyArrears) return false;
+  return Boolean(
+    legacyArrears
+    || raw?.cards?.length
+    || raw?.debts?.length
+    || raw?.passes?.length
+    || raw?.payments?.length
+    || raw?.unlock
+    || raw?.ride
+    || raw?.trips?.length
+    || raw?.reports?.length
+    || (typeof raw?.balance === 'number' && raw.balance !== (raw.startingMileage ?? demoStartingMileage))
+  );
+}
+
+function snapshotActiveMemberData(state: Demo): Record<string, MemberWorkspace> {
+  if (!state.member) return state.memberData;
+  const memberId = (state.profile ?? demoProfile).id;
+  return { ...state.memberData, [memberId]: extractWorkspace(state) };
+}
+
+export function signInMember(
+  state: Demo,
+  profile: MemberProfile,
+  rememberMe: boolean,
+  registerSocial?: 'kakao' | 'naver',
+): Demo {
+  const savedMemberData = snapshotActiveMemberData(state);
+  const nextWorkspace = savedMemberData[profile.id] ?? emptyWorkspace();
+  const nextState: Demo = {
+    ...applyWorkspace(state, nextWorkspace),
+    member: true,
+    consent: true,
+    rememberMe,
+    profile,
+    socialAccounts: registerSocial
+      ? { ...state.socialAccounts, [registerSocial]: profile }
+      : state.socialAccounts,
+    memberData: { ...savedMemberData, [profile.id]: nextWorkspace },
+  };
+  return settle(nextState, Date.now());
+}
+
+export function signUpMember(
+  state: Demo,
+  account: RegisteredAccount,
+  profile: MemberProfile,
+  rememberMe = true,
+): Demo {
+  const savedMemberData = snapshotActiveMemberData(state);
+  const freshWorkspace = emptyWorkspace();
+  return {
+    ...applyWorkspace(state, freshWorkspace),
+    member: true,
+    consent: true,
+    rememberMe,
+    profile,
+    registeredAccounts: [
+      ...state.registeredAccounts.filter((item) => item.email.toLowerCase() !== account.email.toLowerCase()),
+      account,
+    ],
+    memberData: { ...savedMemberData, [profile.id]: freshWorkspace },
+  };
+}
+
+export function signOutMember(state: Demo): Demo {
+  const savedMemberData = snapshotActiveMemberData(state);
+  return {
+    ...applyWorkspace(state, emptyWorkspace()),
+    member: false,
+    consent: false,
+    rememberMe: false,
+    profile: undefined,
+    memberData: savedMemberData,
+  };
+}
+
+export function deleteCurrentMember(state: Demo): Demo {
+  const currentProfile = state.profile ?? demoProfile;
+  const { [currentProfile.id]: _removed, ...remainingMemberData } = state.memberData;
+  return {
+    ...applyWorkspace(state, emptyWorkspace()),
+    member: false,
+    consent: false,
+    rememberMe: false,
+    profile: undefined,
+    registeredAccounts: state.registeredAccounts.filter((acc) => acc.id !== currentProfile.id),
+    socialAccounts: currentProfile.provider === 'kakao' || currentProfile.provider === 'naver'
+      ? { ...state.socialAccounts, [currentProfile.provider]: undefined }
+      : state.socialAccounts,
+    memberData: remainingMemberData,
+  };
+}
+
+type StorageStatus = 'loading' | 'restored' | 'failed';
+const restoreRetryDelays = [1500, 3000, 5000];
+
 export function CitizenProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<Demo>(initial);
   const [ready, setReady] = useState(false);
+  const [storageStatus, setStorageStatus] = useState<StorageStatus>('loading');
 
   useEffect(() => {
     let active = true;
-    async function restore() {
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+    async function restore(attempt: number) {
+      let saved: string | null;
       try {
-        const saved = await AsyncStorage.getItem(key);
-        if (active && saved) {
-          const { arrears, ...restored }: Partial<Demo> & { arrears?: number } = JSON.parse(saved);
-          const debts = restored.debts ?? (arrears ? [{ id: 'legacy-arrears', tenant: bikeTenant, amount: arrears }] : []);
-          const member = restored.member === true && restored.rememberMe === true;
-          const previousStartingMileage = restored.startingMileage ?? 300;
-          const balance = (restored.balance ?? previousStartingMileage) + (demoStartingMileage - previousStartingMileage);
-          setState({
-            ...initial, ...restored, mapFocusRequest: undefined, startingMileage: demoStartingMileage, balance, debts,
-            payments: (restored.payments ?? []).map((payment) => normalizePayment(payment, debts, restored.passes)),
-            member, consent: member && restored.consent === true, rememberMe: member,
-          });
-        }
+        saved = await AsyncStorage.getItem(key);
       } catch {
-        // Unavailable or invalid local demo data starts a fresh session.
+        // Preserve existing persisted data by blocking writes and retrying reads.
+        if (!active) return;
+        setStorageStatus('failed');
+        setReady(true);
+        if (attempt < restoreRetryDelays.length) {
+          retryTimer = setTimeout(() => { void restore(attempt + 1); }, restoreRetryDelays[attempt]);
+        }
+        return;
+      }
+
+      if (!active) return;
+      if (saved === null) {
+        setStorageStatus('restored');
+        setReady(true);
+        return;
+      }
+
+      try {
+        const { arrears, ...restored }: Partial<Demo> & { arrears?: number } = JSON.parse(saved);
+        const restoredMemberData: Record<string, MemberWorkspace> = {};
+        if (restored.memberData && typeof restored.memberData === 'object') {
+          for (const [memberId, workspace] of Object.entries(restored.memberData)) {
+            restoredMemberData[memberId] = normalizeWorkspace(workspace);
+          }
+        }
+        const member = restored.member === true && restored.rememberMe === true;
+        const activeProfile = member ? (restored.profile ?? demoProfile) : undefined;
+        const legacyOwnerId = (restored.profile ?? demoProfile).id;
+        if (!restoredMemberData[legacyOwnerId] && hasWorkspaceActivity(restored, arrears)) {
+          restoredMemberData[legacyOwnerId] = normalizeWorkspace(restored, arrears);
+        }
+        const activeWorkspace = activeProfile
+          ? (restoredMemberData[activeProfile.id] ?? normalizeWorkspace(restored, arrears))
+          : emptyWorkspace();
+        if (activeProfile) {
+          restoredMemberData[activeProfile.id] = activeWorkspace;
+        }
+        const restoredState: Demo = {
+          ...initial,
+          ...applyWorkspace(initial, activeWorkspace),
+          mapStationId: restored.mapStationId ?? initial.mapStationId,
+          mapFocusRequest: undefined,
+          registeredAccounts: Array.isArray(restored.registeredAccounts) ? restored.registeredAccounts : [],
+          socialAccounts: restored.socialAccounts ?? {},
+          memberData: restoredMemberData,
+          member,
+          consent: member && restored.consent === true,
+          rememberMe: member,
+          profile: activeProfile,
+        };
+        setState(activeProfile ? settle(restoredState, Date.now()) : restoredState);
+        setStorageStatus('restored');
+      } catch {
+        // Keep unreadable raw storage untouched instead of overwriting it with empty defaults.
+        setStorageStatus('failed');
       } finally {
         if (active) setReady(true);
       }
     }
-    void restore();
-    return () => { active = false; };
+
+    void restore(0);
+    return () => {
+      active = false;
+      if (retryTimer) clearTimeout(retryTimer);
+    };
   }, []);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || storageStatus !== 'restored') return;
     const member = state.member && state.rememberMe;
+    const memberData = snapshotActiveMemberData(state);
     const { mapFocusRequest: _ignored, ...persistable } = state;
-    const saved = { ...persistable, member, consent: member && state.consent, rememberMe: member };
+    const saved = {
+      ...persistable,
+      ...(member ? {} : emptyWorkspace()),
+      member,
+      consent: member && state.consent,
+      rememberMe: member,
+      profile: member ? state.profile : undefined,
+      memberData,
+    };
     void AsyncStorage.setItem(key, JSON.stringify(saved)).catch(() => undefined);
-  }, [ready, state]);
+  }, [ready, storageStatus, state]);
 
   useEffect(() => {
     if (!ready) return;

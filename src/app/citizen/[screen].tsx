@@ -1,5 +1,5 @@
 import { Redirect, Stack, router, useLocalSearchParams } from 'expo-router';
-import { Account, DemoLogin, Mileage, Records } from '@/features/citizen/account';
+import { Account, AuthLogin, Mileage, Records, SignUp } from '@/features/citizen/account';
 import { Arrears, Catalog, Checkout, OwnedPasses, PaymentResult, ProductPage } from '@/features/citizen/commerce';
 import { Policy, Search, StationDetail } from '@/features/citizen/explore';
 import { Report } from '@/features/citizen/reports';
@@ -10,11 +10,12 @@ import { bikeTenant, isDemoBike } from '@/features/citizen/data';
 import { arrearsTotal, useCitizen, type Screen } from '@/features/citizen/session';
 import { HomeButton, Page, TextLine } from '@/features/citizen/ui';
 
-const routes: Record<Screen, { title: string; component: React.ComponentType<{ id?: string; bike?: string; origin?: CardOrigin; resumePurchase?: boolean }>; public?: boolean }> = {
+const routes: Record<Screen, { title: string; component: React.ComponentType<{ id?: string; bike?: string; origin?: CardOrigin; resumePurchase?: boolean; returnBack?: boolean }>; public?: boolean }> = {
   search: { title: '대여소 검색', component: Search, public: true },
   station: { title: '대여소 상세', component: StationDetail, public: true },
   policy: { title: '이용 안내', component: Policy, public: true },
   login: { title: '로그인', component: Login, public: true },
+  signup: { title: '회원가입', component: SignUpRoute, public: true },
   terms: { title: '이용 안내', component: Login, public: true },
   catalog: { title: '도시별 서비스', component: Catalog, public: true },
   product: { title: '이용권 상세', component: ProductPage, public: true },
@@ -36,24 +37,45 @@ const routes: Record<Screen, { title: string; component: React.ComponentType<{ i
   account: { title: '계정 설정', component: Account },
 };
 
-function Login({ id, bike }: { id?: string; bike?: string }) {
+function dismissAfterAuth(id?: string, bike?: string) {
   const product = productFor(id);
+  if (!product) {
+    router.dismissTo('/profile');
+    return;
+  }
+  router.dismissTo({
+    pathname: '/citizen/[screen]',
+    params: { screen: 'product', id: product.id, resumePurchase: '1', ...(product.tenant === bikeTenant && bike ? { bike } : {}) },
+  });
+}
+
+function Login({ id, bike }: { id?: string; bike?: string }) {
   return (
-    <DemoLogin onComplete={() => {
-      if (!product) {
-        router.dismissTo('/profile');
-        return;
-      }
-      router.dismissTo({
-        pathname: '/citizen/[screen]',
-        params: { screen: 'product', id: product.id, resumePurchase: '1', ...(product.tenant === bikeTenant && bike ? { bike } : {}) },
-      });
-    }} />
+    <AuthLogin
+      onComplete={() => dismissAfterAuth(id, bike)}
+      onSignUp={() => router.push({ pathname: '/citizen/[screen]', params: { screen: 'signup', ...(id ? { id } : {}), ...(bike ? { bike } : {}) } })}
+    />
+  );
+}
+
+function SignUpRoute({ id, bike, returnBack }: { id?: string; bike?: string; returnBack?: boolean }) {
+  return (
+    <SignUp
+      onComplete={() => {
+        if (returnBack) {
+          router.back();
+          return;
+        }
+        dismissAfterAuth(id, bike);
+      }}
+    />
   );
 }
 
 export default function CitizenRoute() {
-  const { screen, id, bike, origin, resumePurchase } = useLocalSearchParams<{ screen: string; id?: string; bike?: string; origin?: string; resumePurchase?: string }>();
+  const { screen, id, bike, origin, resumePurchase, returnBack } = useLocalSearchParams<{
+    screen: string; id?: string; bike?: string; origin?: string; resumePurchase?: string; returnBack?: string;
+  }>();
   const cardOrigin = origin === 'product' || origin === 'checkout' || origin === 'rental' || origin === 'arrears' ? origin : 'pay';
   const session = useCitizen();
   const route = Object.prototype.hasOwnProperty.call(routes, screen) ? routes[screen as Screen] : undefined;
@@ -70,8 +92,8 @@ export default function CitizenRoute() {
     <>
       <Stack.Screen options={{ title }} />
       {!session.ready ? <Page title="이용 정보를 불러오는 중"><TextLine kind="muted">잠시만 기다려 주세요.</TextLine></Page> :
-        needsLogin ? <DemoLogin /> :
-        <Component key={screen + ':' + (id ?? '')} id={id} bike={isDemoBike(bike) ? bike : undefined} origin={cardOrigin} resumePurchase={resumePurchase === '1'} />}
+        needsLogin ? <AuthLogin onSignUp={() => router.push({ pathname: '/citizen/[screen]', params: { screen: 'signup', returnBack: '1' } })} /> :
+        <Component key={screen + ':' + (id ?? '')} id={id} bike={isDemoBike(bike) ? bike : undefined} origin={cardOrigin} resumePurchase={resumePurchase === '1'} returnBack={returnBack === '1'} />}
     </>
   );
 }
