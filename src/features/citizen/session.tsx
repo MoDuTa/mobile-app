@@ -5,7 +5,7 @@ import { productFor, type Product } from './city-passes';
 import { bikeTenant, isDemoBike } from './data';
 import { demoOveragePolicy, overageFee, payEnabled, paymentTenant, payTermsVersion, type ConfirmedCard, type Debt, type PayCard, type Payment } from './pay-model';
 
-export type Screen = 'search' | 'station' | 'policy' | 'login' | 'terms' | 'catalog' | 'product' | 'checkout' | 'payment' |
+export type Screen = 'search' | 'station' | 'policy' | 'login' | 'signup' | 'terms' | 'catalog' | 'product' | 'checkout' | 'payment' |
   'passes-owned' | 'scan' | 'rental' | 'unlock' | 'ride' | 'return-guide' | 'result' | 'report' | 'records' | 'mileage' | 'arrears' | 'account' | 'pay' | 'card-register';
 
 export function open(screen: Screen, id?: string, bike?: string) {
@@ -33,18 +33,52 @@ export type DemoReport = {
 };
 export const demoStartingMileage = 300_000;
 
+export type AuthProvider = 'email' | 'kakao' | 'naver' | 'demo';
+
+export type MemberProfile = {
+  id: string;
+  name: string;
+  email: string;
+  provider: AuthProvider;
+  marketingConsent: boolean;
+  createdAt: number;
+};
+
+export type RegisteredAccount = {
+  id: string;
+  email: string;
+  password: string;
+  name: string;
+  marketingConsent: boolean;
+  createdAt: number;
+};
+
+export const demoProfile: MemberProfile = {
+  id: 'demo-admin',
+  name: '모두타 시민',
+  email: 'admin@moduta.kr',
+  provider: 'demo',
+  marketingConsent: false,
+  createdAt: 0,
+};
+
 export type Demo = {
   startingMileage: number;
   mapStationId: string;
   mapFocusRequest?: { stationId: string; seq: number };
   member: boolean; consent: boolean; rememberMe: boolean; balance: number;
+  profile?: MemberProfile;
+  registeredAccounts: RegisteredAccount[];
+  socialAccounts: Partial<Record<'kakao' | 'naver', MemberProfile>>;
   cards: PayCard[]; defaultCardId?: string; debts: Debt[];
   passes: Pass[]; payments: Payment[]; unlock: Unlock | null; ride: Ride | null;
   trips: Trip[]; reports: DemoReport[];
 };
 const initial: Demo = {
   startingMileage: demoStartingMileage, balance: demoStartingMileage,
-  mapStationId: 'seoul-gwanghwamun', member: false, consent: false, rememberMe: false, cards: [], debts: [],
+  mapStationId: 'seoul-gwanghwamun', member: false, consent: false, rememberMe: false,
+  profile: undefined, registeredAccounts: [], socialAccounts: {},
+  cards: [], debts: [],
   passes: [], payments: [], unlock: null, ride: null, trips: [], reports: [],
 };
 const key = 'moduta-citizen-demo-v1';
@@ -69,8 +103,11 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
           const balance = (restored.balance ?? previousStartingMileage) + (demoStartingMileage - previousStartingMileage);
           setState({
             ...initial, ...restored, mapFocusRequest: undefined, startingMileage: demoStartingMileage, balance, debts,
+            registeredAccounts: Array.isArray(restored.registeredAccounts) ? restored.registeredAccounts : [],
+            socialAccounts: restored.socialAccounts ?? {},
             payments: (restored.payments ?? []).map((payment) => normalizePayment(payment, debts, restored.passes)),
             member, consent: member && restored.consent === true, rememberMe: member,
+            profile: member ? (restored.profile ?? demoProfile) : undefined,
           });
         }
       } catch {
@@ -87,7 +124,13 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
     if (!ready) return;
     const member = state.member && state.rememberMe;
     const { mapFocusRequest: _ignored, ...persistable } = state;
-    const saved = { ...persistable, member, consent: member && state.consent, rememberMe: member };
+    const saved = {
+      ...persistable,
+      member,
+      consent: member && state.consent,
+      rememberMe: member,
+      profile: member ? state.profile : undefined,
+    };
     void AsyncStorage.setItem(key, JSON.stringify(saved)).catch(() => undefined);
   }, [ready, state]);
 
