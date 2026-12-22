@@ -24,7 +24,7 @@ const routes: Record<Screen, { title: string; component: React.ComponentType<{ i
   checkout: { title: '결제 확인', component: Checkout },
   payment: { title: '결제 결과', component: PaymentResult },
   'passes-owned': { title: '내 이용권', component: OwnedPasses },
-  scan: { title: '자전거 대여', component: Scan, public: true },
+  scan: { title: '자전거 대여', component: Scan },
   rental: { title: '대여 확인', component: Rental },
   unlock: { title: '잠금 해제', component: UnlockScreen },
   ride: { title: '이용 현황', component: RideScreen },
