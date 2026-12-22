@@ -3,8 +3,8 @@ import { useState } from 'react';
 import { StyleSheet, Switch, View } from 'react-native';
 import { AuthLogin, ChangePassword, FindLoginId, providerLabels, ResetPassword, SignUp } from './auth';
 import { cityServiceFor } from './city-passes';
-import { paymentName, paymentStatusLabels, paymentTenant } from './pay-model';
-import { arrearsTotal, deleteCurrentMember, demoProfile, demoStartingMileage, linkSocialToCurrentMember, open, signOutMember, useCitizen } from './session';
+import { cardLabel, paymentName, paymentStatusLabels, paymentTenant } from './pay-model';
+import { arrearsTotal, deleteCurrentMember, demoProfile, demoStartingMileage, linkSocialToCurrentMember, open, selectedCard, signOutMember, useCitizen } from './session';
 import { type } from './typography';
 import { Button, Card, Chip, color, Copy, Empty, Icon, InfoRow, MenuRow, Page, TextLine, won } from './ui';
 
@@ -12,6 +12,7 @@ export { AuthLogin, AuthLogin as DemoLogin, ChangePassword, FindLoginId, ResetPa
 
 export function ProfileHome() {
   const { state } = useCitizen();
+  const card = state.member ? selectedCard(state) : undefined;
   const due = arrearsTotal(state);
   const profile = state.member ? (state.profile ?? demoProfile) : undefined;
   return (
@@ -52,6 +53,7 @@ export function ProfileHome() {
       {state.ride ? <MenuRow variant="card" title="이용 중인 자전거" icon="bike" onPress={() => open('ride')} /> : null}
       <View style={profileStyles.section}>
         <Copy accessibilityRole="header" style={profileStyles.sectionTitle}>이용 및 결제</Copy>
+        <MenuRow variant="list" title="모두타 페이" icon="wallet" detail={card ? cardLabel(card) : '결제 카드 관리'} onPress={() => open('pay')} />
         <MenuRow variant="list" title="이용·결제 내역" icon="clock" onPress={() => open('records')} />
         <MenuRow variant="list" title="미납 요금" icon="wallet" value={state.member && due > 0 ? won(due) : undefined} onPress={() => open('arrears')} />
         <MenuRow variant="list" title="마일리지" icon="bolt" value={state.member ? state.balance.toLocaleString('ko-KR') + 'P' : undefined} onPress={() => open('mileage')} />

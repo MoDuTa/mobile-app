@@ -3,10 +3,10 @@ import { router } from 'expo-router';
 import { createContext, useContext, useEffect, useState, type Context as ReactContext, type ReactNode } from 'react';
 import { productFor, type Product } from './city-passes';
 import { bikeTenant, isDemoBike } from './data';
-import { demoOveragePolicy, overageFee, payEnabled, paymentTenant, type ConfirmedCard, type Debt, type MockCardMode, type PayCard, type Payment } from './pay-model';
+import { demoOveragePolicy, overageFee, payEnabled, paymentTenant, payTermsVersion, type ConfirmedCard, type Debt, type PayCard, type Payment } from './pay-model';
 
 export type Screen = 'search' | 'station' | 'policy' | 'login' | 'signup' | 'find-id' | 'reset-password' | 'change-password' | 'terms' | 'catalog' | 'product' | 'checkout' | 'payment' |
-  'passes-owned' | 'scan' | 'rental' | 'unlock' | 'ride' | 'return-guide' | 'result' | 'report' | 'records' | 'mileage' | 'arrears' | 'account';
+  'passes-owned' | 'scan' | 'rental' | 'unlock' | 'ride' | 'return-guide' | 'result' | 'report' | 'records' | 'mileage' | 'arrears' | 'account' | 'pay' | 'card-register';
 
 export function open(screen: Screen, id?: string, bike?: string) {
   router.push({ pathname: '/citizen/[screen]', params: { screen, ...(id ? { id } : {}), ...(bike ? { bike } : {}) } });
@@ -559,7 +559,7 @@ export function outstandingOrder(state: Demo, order: Order) {
 }
 
 export function createOrder(state: Demo, id: string, order: Order, now: number): Demo {
-  if (!state.member || !state.consent || outstandingOrder(state, order)) return state;
+  if (!state.member || !state.consent || !state.cards.length || outstandingOrder(state, order)) return state;
   const tenant = order.kind === 'pass' ? order.product.tenant : order.tenant;
   if (order.kind === 'pass' && (arrearsTotal(state) > 0 || !payEnabled(tenant))) return state;
 
@@ -582,9 +582,10 @@ export function cancelOrder(state: Demo, id: string) {
   return updatePayment(state, id, (payment) => payment.status === 'pending' ? { ...payment, status: 'canceled' } : payment);
 }
 
-export function approveOrder(state: Demo, id: string, mockCard: MockCardMode, now: number): Demo {
+export function approveOrder(state: Demo, id: string, cardId: string, failure: boolean, now: number): Demo {
   const payment = state.payments.find((item) => item.id === id);
-  if (!state.member || !state.consent || payment?.status !== 'pending') return state;
+  const card = state.cards.find((item) => item.id === cardId);
+  if (!state.member || !state.consent || payment?.status !== 'pending' || !card) return state;
   if (now >= payment.created + pendingDuration) {
     return updatePayment(state, id, (item) => ({ ...item, status: 'expired' }));
   }
@@ -594,13 +595,9 @@ export function approveOrder(state: Demo, id: string, mockCard: MockCardMode, no
     if (due !== payment.amount) return cancelOrder(state, id);
   }
   if (payment.points > availableMileage(state)) return state;
-  const needsCard = payment.points < payment.amount;
   return updatePayment(state, id, (item) => ({
-    ...item,
-    mockCard: needsCard ? mockCard : undefined,
-    status: 'approving',
-    resolveAt: now + 1200,
-    failure: needsCard && mockCard === 'DECLINE',
+    ...item, card: item.points < item.amount ? card : undefined, status: 'approving',
+    resolveAt: now + 1500, failure: failure && item.points < item.amount,
   }));
 }
 
@@ -610,14 +607,16 @@ export function setOrderMileage(state: Demo, id: string, points: number) {
   } : payment);
 }
 
-export function requestRental(state: Demo, bike: string, passId: string, outcome: Unlock['outcome'], now: number): Demo {
+export function requestRental(state: Demo, bike: string, passId: string, cardId: string, outcome: Unlock['outcome'], now: number): Demo {
+  const card = state.cards.find((item) => item.id === cardId);
   const pass = state.passes.find((item) => item.id === passId);
-  if (!state.member || !state.consent || !isDemoBike(bike) || !pass || !usableForBike(pass, now)
+  if (!state.member || !state.consent || !isDemoBike(bike) || !card || !pass || !usableForBike(pass, now)
     || state.ride || arrearsTotal(state) || (state.unlock && now < state.unlock.until)) return state;
   return {
     ...state,
     unlock: {
       bike, passId, until: now + (outcome === 'timeout' ? 30_000 : 1600), outcome, mode: 'rental',
+      billing: { card, termsVersion: payTermsVersion, confirmedAt: now },
     },
   };
 }
@@ -676,7 +675,7 @@ export function settle(state: Demo, now: number): Demo {
   };
 }
 
-export function finishRide(state: Demo, rideId: string, station: string, now: number, simulation?: { overage: boolean }): Demo {
+export function finishRide(state: Demo, rideId: string, station: string, now: number, simulation?: { overage: boolean; failure: boolean }): Demo {
   const ride = state.ride;
   if (!ride || ride.id !== rideId || ride.temp) return state;
   const started = simulation?.overage ? Math.min(ride.started, now - (ride.minutes + 1) * 60_000) : ride.started;
@@ -690,8 +689,13 @@ export function finishRide(state: Demo, rideId: string, station: string, now: nu
     balance: state.balance + points, trips: [trip, ...state.trips],
   };
   if (!chargeId) return returned;
-  // Billing spec (F-BIL-17): confirmed overage fee is registered as arrears (UNPAID).
-  return { ...returned, debts: [...state.debts, { id: chargeId, tenant: bikeTenant, amount: fee, rideId }] };
+  const card = state.cards.find((item) => item.id === ride.billing?.card.id);
+  if (!card) return { ...returned, debts: [...state.debts, { id: chargeId, tenant: bikeTenant, amount: fee, rideId }] };
+  const payment: Payment = {
+    id: chargeId, kind: 'overage', tenant: bikeTenant, rideId, amount: fee, points: 0, card,
+    created: now, status: 'approving', resolveAt: now + 3500, failure: simulation?.failure,
+  };
+  return { ...returned, payments: [payment, ...state.payments] };
 }
 
 export function tripFeeStatus(state: Demo, trip: Trip) {
