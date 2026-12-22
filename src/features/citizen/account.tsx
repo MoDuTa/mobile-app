@@ -117,6 +117,8 @@ export function Account() {
   const notificationEnabled = profile.appNotificationEnabled;
   const kakaoLinked = profile.linkedProviders.includes('kakao') || profile.provider === 'kakao';
   const naverLinked = profile.linkedProviders.includes('naver') || profile.provider === 'naver';
+  const kakaoTakenByOther = Boolean(state.socialAccounts.kakao && state.socialAccounts.kakao.id !== profile.id);
+  const naverTakenByOther = Boolean(state.socialAccounts.naver && state.socialAccounts.naver.id !== profile.id);
   const hasPassword = profile.provider === 'phone' || Boolean(profile.loginId && profile.provider !== 'demo');
 
   function toggleNotification(next: boolean) {
@@ -158,13 +160,23 @@ export function Account() {
       </Card>
       <Card>
         <TextLine kind="heading">간편 로그인 연결</TextLine>
-        <InfoRow label="카카오" value={kakaoLinked ? '연결됨' : '미연결'} />
+        <InfoRow label="카카오" value={kakaoLinked ? '연결됨' : kakaoTakenByOther ? '다른 계정에 연결됨' : '미연결'} />
         {!kakaoLinked ? (
-          <Button title="카카오 계정 연결하기" secondary onPress={() => change((value) => linkSocialToCurrentMember(value, 'kakao'))} />
+          <Button
+            title="카카오 계정 연결하기"
+            secondary
+            disabled={kakaoTakenByOther}
+            onPress={() => change((value) => linkSocialToCurrentMember(value, 'kakao'))}
+          />
         ) : null}
-        <InfoRow label="네이버" value={naverLinked ? '연결됨' : '미연결'} />
+        <InfoRow label="네이버" value={naverLinked ? '연결됨' : naverTakenByOther ? '다른 계정에 연결됨' : '미연결'} />
         {!naverLinked ? (
-          <Button title="네이버 계정 연결하기" secondary onPress={() => change((value) => linkSocialToCurrentMember(value, 'naver'))} />
+          <Button
+            title="네이버 계정 연결하기"
+            secondary
+            disabled={naverTakenByOther}
+            onPress={() => change((value) => linkSocialToCurrentMember(value, 'naver'))}
+          />
         ) : null}
       </Card>
       <Card>

@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
-import { createContext, useContext, useEffect, useState, type Context as ReactContext, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type Context as ReactContext, type ReactNode } from 'react';
 import { productFor, type Product } from './city-passes';
 import { bikeTenant, isDemoBike } from './data';
 import { demoOveragePolicy, overageFee, payEnabled, paymentTenant, payTermsVersion, type ConfirmedCard, type Debt, type PayCard, type Payment } from './pay-model';
@@ -251,6 +251,8 @@ export function signUpMember(
 export function linkSocialToCurrentMember(state: Demo, provider: 'kakao' | 'naver'): Demo {
   if (!state.member) return state;
   const current = state.profile ?? demoProfile;
+  const existingOwner = state.socialAccounts[provider];
+  if (existingOwner && existingOwner.id !== current.id) return state;
   const linked = current.linkedProviders.includes(provider)
     ? current.linkedProviders
     : [...current.linkedProviders, provider];
@@ -335,6 +337,13 @@ export function signOutMember(state: Demo): Demo {
 export function deleteCurrentMember(state: Demo): Demo {
   const currentProfile = state.profile ?? demoProfile;
   const { [currentProfile.id]: _removed, ...remainingMemberData } = state.memberData;
+  const remainingSocialAccounts: Partial<Record<'kakao' | 'naver', MemberProfile>> = {};
+  for (const provider of ['kakao', 'naver'] as const) {
+    const linked = state.socialAccounts[provider];
+    if (linked && linked.id !== currentProfile.id) {
+      remainingSocialAccounts[provider] = linked;
+    }
+  }
   return {
     ...applyWorkspace(state, emptyWorkspace()),
     member: false,
@@ -342,9 +351,7 @@ export function deleteCurrentMember(state: Demo): Demo {
     rememberMe: false,
     profile: undefined,
     registeredAccounts: state.registeredAccounts.filter((acc) => acc.id !== currentProfile.id),
-    socialAccounts: currentProfile.provider === 'kakao' || currentProfile.provider === 'naver'
-      ? { ...state.socialAccounts, [currentProfile.provider]: undefined }
-      : state.socialAccounts,
+    socialAccounts: remainingSocialAccounts,
     memberData: remainingMemberData,
   };
 }
@@ -356,6 +363,12 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<Demo>(initial);
   const [ready, setReady] = useState(false);
   const [storageStatus, setStorageStatus] = useState<StorageStatus>('loading');
+  const hasUserMutated = useRef(false);
+
+  const change = useCallback((action: (value: Demo) => Demo) => {
+    hasUserMutated.current = true;
+    setState(action);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -376,7 +389,7 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      if (!active) return;
+      if (!active || hasUserMutated.current) return;
       if (saved === null) {
         setStorageStatus('restored');
         setReady(true);
@@ -428,6 +441,7 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
           rememberMe: member,
           profile: activeProfile,
         };
+        if (!active || hasUserMutated.current) return;
         setState(activeProfile ? settle(restoredState, Date.now()) : restoredState);
         setStorageStatus('restored');
       } catch {
@@ -478,7 +492,7 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [ready, state]);
 
-  return <Context.Provider value={{ state, ready, change: setState }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ state, ready, change }}>{children}</Context.Provider>;
 }
 
 export function useClock(active = true) {
