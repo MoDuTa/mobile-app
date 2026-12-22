@@ -3,7 +3,7 @@ import { router, useIsFocused } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { bikeTenant, isDemoBike, tenantFor } from './data';
-import { useStationFeed } from './station-feed';
+import { mileageSummary, useStationFeed } from './station-feed';
 import { type } from './typography';
 import { openCardRegistration, PaymentCardPicker } from './pay';
 import { cardLabel, demoOveragePolicy, overageFee } from './pay-model';
@@ -185,7 +185,7 @@ export function RideScreen() {
 
 export function ReturnGuide() {
   const { state, change } = useCitizen();
-  const { stations } = useStationFeed();
+  const { stations, refresh } = useStationFeed();
   const [simulator, showSimulator] = useState(false);
   const [choosingStation, setChoosingStation] = useState(false);
   const [stationId, setStationId] = useState('seoul-gwanghwamun');
@@ -196,7 +196,11 @@ export function ReturnGuide() {
 
   function lockAtStation(now: number, overage = false, failure = false) {
     if (!ride || !selectedStation) return;
-    change((value) => finishRide(value, ride.id, selectedStation.name, now, { overage, failure }));
+    const returnMileage = mileageSummary(selectedStation, refresh);
+    change((value) => finishRide(value, ride.id, selectedStation.name, now, { overage, failure }, {
+      returnPoints: returnMileage.returnPoints,
+      returnStationId: selectedStation.id,
+    }));
     router.replace({ pathname: '/citizen/[screen]', params: { screen: 'result', id: ride.id } });
   }
 
@@ -261,7 +265,18 @@ export function Result({ id }: { id?: string }) {
         <TextLine kind="heading">이용 내역</TextLine>
         <InfoRow label="반납 시각" value={new Date(trip.ended).toLocaleTimeString('ko-KR')} />
         <InfoRow label="이용 시간" value={Math.floor((trip.ended - trip.started) / 60_000) + '분'} />
-        <InfoRow label="적립 마일리지" value={'+' + trip.points + 'P'} />
+        {trip.points > 0 ? (
+          <>
+            <InfoRow label="적립 마일리지" value={'+' + trip.points.toLocaleString('ko-KR') + 'P'} />
+            {trip.earns?.map((earn) => (
+              <InfoRow
+                key={`${earn.earnSide}-${earn.occurredAt}`}
+                label={earn.earnSide === 'RENT' ? `대여 적립 (${earn.stationName})` : `반납 적립 (${earn.stationName})`}
+                value={'+' + earn.amount.toLocaleString('ko-KR') + 'P'}
+              />
+            ))}
+          </>
+        ) : null}
       </Card>
       <HomeButton />
       <Button secondary title="이용 내역 보기" onPress={() => open('records')} />

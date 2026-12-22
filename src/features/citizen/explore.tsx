@@ -244,8 +244,7 @@ function StationAvailability({ station }: { station: LiveStation }) {
 function MileagePayoutCard({ summary, compact = false, showEmpty = false }: {
   summary: MileageSummary; compact?: boolean; showEmpty?: boolean;
 }) {
-  const offer = summary.offers[0];
-  if (!offer) {
+  if (!summary.offers.length) {
     if (!showEmpty) return null;
     return (
       <View style={[styles.payoutRow, compact && styles.payoutRowCompact, styles.payoutBoxEmpty]}>
@@ -254,18 +253,25 @@ function MileagePayoutCard({ summary, compact = false, showEmpty = false }: {
       </View>
     );
   }
-  const isReturn = offer.action === 'return';
+  const orderedOffers = [...summary.offers].sort((a, b) => (a.action === 'rent' ? -1 : 1) - (b.action === 'rent' ? -1 : 1));
   return (
-    <View style={[styles.payoutRow, compact && styles.payoutRowCompact, isReturn ? styles.payoutBoxReturn : styles.payoutBoxRent]}>
-      <View style={styles.payoutLeft}>
-        <Icon name="bolt" size={16} tint={isReturn ? '#245B79' : color.amber} />
-        <Copy style={[styles.payoutTitle, isReturn ? styles.returnRewardText : styles.payoutRentText]}>
-          {isReturn ? '반납 마일리지' : '대여 마일리지'}
-        </Copy>
-      </View>
-      <Copy style={[styles.payoutValue, compact && styles.payoutValueCompact, isReturn ? styles.returnRewardText : styles.payoutRentText]}>
-        +{offer.points.toLocaleString('ko-KR')}P
-      </Copy>
+    <View style={styles.payoutStack}>
+      {orderedOffers.map((offer) => {
+        const isReturn = offer.action === 'return';
+        return (
+          <View key={offer.action} style={[styles.payoutRow, compact && styles.payoutRowCompact, isReturn ? styles.payoutBoxReturn : styles.payoutBoxRent]}>
+            <View style={styles.payoutLeft}>
+              <Icon name="bolt" size={16} tint={isReturn ? '#245B79' : color.amber} />
+              <Copy style={[styles.payoutTitle, isReturn ? styles.returnRewardText : styles.payoutRentText]}>
+                {isReturn ? '반납 마일리지' : '대여 마일리지'}
+              </Copy>
+            </View>
+            <Copy style={[styles.payoutValue, compact && styles.payoutValueCompact, isReturn ? styles.returnRewardText : styles.payoutRentText]}>
+              +{offer.points.toLocaleString('ko-KR')}P
+            </Copy>
+          </View>
+        );
+      })}
     </View>
   );
 }
@@ -406,6 +412,7 @@ const styles = StyleSheet.create({
   closeIcon: { width: 18, height: 18, justifyContent: 'center', alignItems: 'center' },
   closeBar: { position: 'absolute', width: 16, height: 2, borderRadius: 1, backgroundColor: color.muted },
   returnRewardText: { color: '#245B79' },
+  payoutStack: { gap: 6 },
   payoutRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderRadius: 11, borderWidth: 1, paddingHorizontal: 11, paddingVertical: 9 },
   payoutRowCompact: { paddingHorizontal: 10, paddingVertical: 7 },
   payoutLeft: { flexDirection: 'row', alignItems: 'center', gap: 6 },

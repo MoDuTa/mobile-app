@@ -21,8 +21,42 @@ type Unlock = {
   bike: string; until: number; outcome: 'success' | 'failure' | 'timeout'; mode: 'rental' | 'resume'; passId: string;
   billing?: ConfirmedCard;
 };
+export type MileageEntryType = 'EARN' | 'MIGRATE' | 'MIGRATE_ADJUST' | 'USE' | 'REFUND_RESTORE' | 'EXPIRE';
+export type MileageEarnSide = 'RENT' | 'RETURN';
+
+export type MileageEntry = {
+  entryId: string;
+  entryType: MileageEntryType;
+  amount: number;
+  occurredAt: number;
+  tenantId?: string;
+  stationId?: string;
+  stationName?: string;
+  earnSide?: MileageEarnSide;
+  rentalId?: string;
+  paymentId?: string;
+  migrationId?: string;
+  adjustmentId?: string;
+};
+
+export type TripMileageEarn = {
+  earnSide: MileageEarnSide;
+  amount: number;
+  stationId?: string;
+  stationName: string;
+  occurredAt: number;
+};
+
+export const mileageLimits = {
+  minPayout: 10,
+  maxPayout: 300,
+  rideLimit: 300,
+  dailyLimit: 600,
+  monthlyLimit: 6000,
+} as const;
+
 type Ride = { id: string; bike: string; started: number; minutes: number; temp: boolean; billing?: ConfirmedCard; policy?: typeof demoOveragePolicy };
-type Trip = Ride & { ended: number; station: string; points: number; fee: number; chargeId?: string };
+type Trip = Ride & { ended: number; station: string; points: number; earns?: TripMileageEarn[]; fee: number; chargeId?: string };
 export type DemoReport = {
   id: string;
   label: string;
@@ -74,6 +108,7 @@ export const demoProfile: MemberProfile = {
 export type MemberWorkspace = {
   startingMileage: number;
   balance: number;
+  mileageEntries: MileageEntry[];
   cards: PayCard[];
   defaultCardId?: string;
   debts: Debt[];
@@ -89,6 +124,7 @@ export function emptyWorkspace(): MemberWorkspace {
   return {
     startingMileage: demoStartingMileage,
     balance: demoStartingMileage,
+    mileageEntries: [],
     cards: [],
     defaultCardId: undefined,
     debts: [],
@@ -124,6 +160,7 @@ function extractWorkspace(state: Demo): MemberWorkspace {
   return {
     startingMileage: state.startingMileage,
     balance: state.balance,
+    mileageEntries: state.mileageEntries,
     cards: state.cards,
     defaultCardId: state.defaultCardId,
     debts: state.debts,
@@ -141,6 +178,7 @@ function applyWorkspace(state: Demo, workspace: MemberWorkspace): Demo {
     ...state,
     startingMileage: workspace.startingMileage,
     balance: workspace.balance,
+    mileageEntries: workspace.mileageEntries,
     cards: workspace.cards,
     defaultCardId: workspace.defaultCardId,
     debts: workspace.debts,
@@ -153,6 +191,47 @@ function applyWorkspace(state: Demo, workspace: MemberWorkspace): Demo {
   };
 }
 
+function buildLegacyMileageEntries(trips: readonly Trip[], payments: readonly Payment[]): MileageEntry[] {
+  const entries: MileageEntry[] = [];
+  for (const trip of trips) {
+    if (trip.points > 0) {
+      entries.push({
+        entryId: `legacy-earn-${trip.id}`,
+        entryType: 'EARN',
+        amount: trip.points,
+        occurredAt: trip.ended,
+        tenantId: bikeTenant,
+        stationName: trip.station,
+        earnSide: 'RETURN',
+        rentalId: trip.id,
+      });
+    }
+  }
+  for (const payment of payments) {
+    if (payment.points > 0 && (payment.status === 'paid' || payment.status === 'refunded')) {
+      entries.push({
+        entryId: `legacy-use-${payment.id}`,
+        entryType: 'USE',
+        amount: -payment.points,
+        occurredAt: payment.approvedAt ?? payment.created,
+        tenantId: paymentTenant(payment),
+        paymentId: payment.id,
+      });
+    }
+    if (payment.points > 0 && payment.status === 'refunded') {
+      entries.push({
+        entryId: `legacy-refund-${payment.id}`,
+        entryType: 'REFUND_RESTORE',
+        amount: payment.points,
+        occurredAt: payment.refundedAt ?? payment.approvedAt ?? payment.created,
+        tenantId: paymentTenant(payment),
+        paymentId: payment.id,
+      });
+    }
+  }
+  return entries.sort((a, b) => b.occurredAt - a.occurredAt);
+}
+
 function normalizeWorkspace(raw: Partial<MemberWorkspace> | undefined, legacyArrears?: number): MemberWorkspace {
   const base = emptyWorkspace();
   if (!raw && !legacyArrears) return base;
@@ -160,17 +239,23 @@ function normalizeWorkspace(raw: Partial<MemberWorkspace> | undefined, legacyArr
   const previousStartingMileage = raw?.startingMileage ?? 300;
   const balance = (raw?.balance ?? previousStartingMileage) + (demoStartingMileage - previousStartingMileage);
   const passes = Array.isArray(raw?.passes) ? raw.passes : [];
+  const payments = (Array.isArray(raw?.payments) ? raw.payments : []).map((payment) => normalizePayment(payment, debts, passes));
+  const trips = Array.isArray(raw?.trips) ? raw.trips : [];
+  const mileageEntries = Array.isArray(raw?.mileageEntries)
+    ? raw.mileageEntries
+    : buildLegacyMileageEntries(trips, payments);
   return {
     startingMileage: demoStartingMileage,
     balance,
+    mileageEntries,
     cards: Array.isArray(raw?.cards) ? raw.cards : [],
     defaultCardId: raw?.defaultCardId,
     debts,
     passes,
-    payments: (Array.isArray(raw?.payments) ? raw.payments : []).map((payment) => normalizePayment(payment, debts, passes)),
+    payments,
     unlock: raw?.unlock ?? null,
     ride: raw?.ride ?? null,
-    trips: Array.isArray(raw?.trips) ? raw.trips : [],
+    trips,
     reports: Array.isArray(raw?.reports) ? raw.reports : [],
   };
 }
@@ -550,9 +635,46 @@ export function arrearsTotal(state: Demo, tenant?: string) {
   return state.debts.reduce((total, debt) => !tenant || debt.tenant === tenant ? total + debt.amount : total, 0);
 }
 
+function kstDateKey(timestamp: number) {
+  return new Date(timestamp + 9 * 3_600_000).toISOString().slice(0, 10);
+}
+
+export function heldMileage(state: Demo) {
+  return state.payments.reduce((total, payment) => payment.status === 'approving' ? total + payment.points : total, 0);
+}
+
 export function availableMileage(state: Demo) {
-  const reserved = state.payments.reduce((total, payment) => payment.status === 'approving' ? total + payment.points : total, 0);
-  return Math.max(0, state.balance - reserved);
+  return Math.max(0, state.balance - heldMileage(state));
+}
+
+export function mileageAccountSummary(state: Demo, now = Date.now()) {
+  const heldAmount = heldMileage(state);
+  const totalBalance = Math.max(0, state.balance);
+  const availableBalance = Math.max(0, totalBalance - heldAmount);
+  const todayKey = kstDateKey(now);
+  const monthKey = todayKey.slice(0, 7);
+
+  let todayEarned = 0;
+  let monthEarned = 0;
+  for (const entry of state.mileageEntries) {
+    if (entry.entryType !== 'EARN' || entry.amount <= 0) continue;
+    const entryDay = kstDateKey(entry.occurredAt);
+    if (entryDay === todayKey) todayEarned += entry.amount;
+    if (entryDay.slice(0, 7) === monthKey) monthEarned += entry.amount;
+  }
+
+  return {
+    availableBalance,
+    totalBalance,
+    heldAmount,
+    rideLimit: mileageLimits.rideLimit,
+    dailyLimit: mileageLimits.dailyLimit,
+    monthlyLimit: mileageLimits.monthlyLimit,
+    todayEarned,
+    todayRemaining: Math.max(0, mileageLimits.dailyLimit - todayEarned),
+    monthEarned,
+    monthRemaining: Math.max(0, mileageLimits.monthlyLimit - monthEarned),
+  };
 }
 
 export function selectedCard(state: Demo, id?: string) {
@@ -587,9 +709,20 @@ export function refundPass(state: Demo, passId: string, now = Date.now()): Demo 
   const pass = state.passes.find((item) => item.id === passId);
   const payment = state.payments.find((item) => item.id === passId);
   if (!pass || payment?.status !== 'paid' || !refundable(pass, state, now)) return state;
+  const refundEntry: MileageEntry[] = payment.points > 0
+    ? [{
+      entryId: `refund-${payment.id}-${now}`,
+      entryType: 'REFUND_RESTORE',
+      amount: payment.points,
+      occurredAt: now,
+      tenantId: paymentTenant(payment),
+      paymentId: payment.id,
+    }]
+    : [];
   return {
     ...state,
     balance: state.balance + payment.points,
+    mileageEntries: [...refundEntry, ...state.mileageEntries],
     passes: state.passes.map((item) => item.id === passId ? { ...item, refunded: true } : item),
     payments: state.payments.map((item) => item.id === passId ? {
       ...item, status: 'refunded', refundedAt: now,
@@ -695,7 +828,21 @@ export function settle(state: Demo, now: number): Demo {
         ...item, status: 'paid', approvedAt: now, fulfillAt: now + 850,
         providerTransactionId: item.amount > item.points ? 'mock-' + item.id : undefined,
       }));
-      result = { ...result, balance: result.balance - payment.points };
+      const useEntry: MileageEntry[] = payment.points > 0
+        ? [{
+          entryId: `use-${payment.id}-${now}`,
+          entryType: 'USE',
+          amount: -payment.points,
+          occurredAt: now,
+          tenantId: paymentTenant(payment),
+          paymentId: payment.id,
+        }]
+        : [];
+      result = {
+        ...result,
+        balance: result.balance - payment.points,
+        mileageEntries: [...useEntry, ...result.mileageEntries],
+      };
       continue;
     }
     if (payment.status !== 'paid' || payment.fulfilled || now < (payment.fulfillAt ?? Infinity)) continue;
@@ -728,18 +875,92 @@ export function settle(state: Demo, now: number): Demo {
   };
 }
 
-export function finishRide(state: Demo, rideId: string, station: string, now: number, simulation?: { overage: boolean; failure: boolean }): Demo {
+export type RideMileageInput = {
+  rentPoints?: number;
+  rentStationId?: string;
+  rentStationName?: string;
+  returnPoints?: number;
+  returnStationId?: string;
+};
+
+export function finishRide(
+  state: Demo,
+  rideId: string,
+  station: string,
+  now: number,
+  simulation?: { overage: boolean; failure: boolean },
+  earnInput?: RideMileageInput,
+): Demo {
   const ride = state.ride;
   if (!ride || ride.id !== rideId || ride.temp) return state;
   const started = simulation?.overage ? Math.min(ride.started, now - (ride.minutes + 1) * 60_000) : ride.started;
   const elapsed = now - started;
   const fee = overageFee(ride.minutes, elapsed, ride.policy);
-  const points = elapsed >= 300_000 ? 200 : 0;
+  const isEligible = elapsed >= 300_000 && fee === 0 && !simulation?.overage;
+
+  const earns: TripMileageEarn[] = [];
+  const earnEntries: MileageEntry[] = [];
+  if (isEligible) {
+    const summary = mileageAccountSummary(state, now);
+    let remainingForRide = Math.min(mileageLimits.rideLimit, summary.todayRemaining, summary.monthRemaining);
+
+    const rawRent = Math.min(mileageLimits.maxPayout, Math.max(0, Math.floor(earnInput?.rentPoints ?? 0)));
+    const rentAward = rawRent >= mileageLimits.minPayout ? Math.min(rawRent, remainingForRide) : 0;
+    if (rentAward > 0) {
+      remainingForRide = Math.max(0, remainingForRide - rentAward);
+      const rentStationName = earnInput?.rentStationName ?? station;
+      earns.push({
+        earnSide: 'RENT',
+        amount: rentAward,
+        stationId: earnInput?.rentStationId,
+        stationName: rentStationName,
+        occurredAt: now,
+      });
+      earnEntries.push({
+        entryId: `earn-rent-${ride.id}`,
+        entryType: 'EARN',
+        amount: rentAward,
+        occurredAt: now,
+        tenantId: bikeTenant,
+        stationId: earnInput?.rentStationId,
+        stationName: rentStationName,
+        earnSide: 'RENT',
+        rentalId: ride.id,
+      });
+    }
+
+    const rawReturn = Math.min(mileageLimits.maxPayout, Math.max(0, Math.floor(earnInput?.returnPoints ?? 0)));
+    const returnAward = rawReturn >= mileageLimits.minPayout ? Math.min(rawReturn, remainingForRide) : 0;
+    if (returnAward > 0) {
+      earns.push({
+        earnSide: 'RETURN',
+        amount: returnAward,
+        stationId: earnInput?.returnStationId,
+        stationName: station,
+        occurredAt: now,
+      });
+      earnEntries.push({
+        entryId: `earn-return-${ride.id}`,
+        entryType: 'EARN',
+        amount: returnAward,
+        occurredAt: now,
+        tenantId: bikeTenant,
+        stationId: earnInput?.returnStationId,
+        stationName: station,
+        earnSide: 'RETURN',
+        rentalId: ride.id,
+      });
+    }
+  }
+
+  const points = earns.reduce((total, item) => total + item.amount, 0);
   const chargeId = fee ? 'overage-' + ride.id : undefined;
-  const trip: Trip = { ...ride, started, ended: now, station, points, fee, chargeId };
+  const trip: Trip = { ...ride, started, ended: now, station, points, earns: earns.length ? earns : undefined, fee, chargeId };
   const returned = {
     ...state, ride: null, unlock: null,
-    balance: state.balance + points, trips: [trip, ...state.trips],
+    balance: state.balance + points,
+    mileageEntries: [...earnEntries, ...state.mileageEntries],
+    trips: [trip, ...state.trips],
   };
   if (!chargeId) return returned;
   const card = state.cards.find((item) => item.id === ride.billing?.card.id);

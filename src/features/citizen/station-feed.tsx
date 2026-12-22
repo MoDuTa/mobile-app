@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type Context a
 import { stations, type Station } from './data';
 
 export type MileageRule = { action: 'rent' | 'return'; points: number; enabled: boolean };
+export type MileageTargetType = 'NONE' | 'RENT' | 'RETURN' | 'BOTH';
 export type LiveStation = Station & { mileage?: readonly MileageRule[] };
 
 export type StationSnapshot = {
@@ -16,7 +17,7 @@ export type MileageRefresh =
   | { status: 'checking' | 'refreshing' }
   | { status: 'ready'; remainingSeconds: number };
 
-const refreshInterval = 15 * 60_000;
+const refreshInterval = 10 * 60_000;
 const snapshotMaxAge = 90_000;
 
 const balancedNeutralStations = new Set([
@@ -33,7 +34,7 @@ function stationHash(id: string) {
   return hash;
 }
 
-// A station rewards either renting (surplus) or returning (deficit) at a time, never both simultaneously.
+// Demo station rules aligned with Mileage API-MIL-07 (10P ~ 300P safety range; NONE / RENT / RETURN / BOTH).
 function rulesForStation(station: Station, period: number): readonly MileageRule[] | undefined {
   if (station.stale || station.bikes === null) return undefined;
 
@@ -41,10 +42,16 @@ function rulesForStation(station: Station, period: number): readonly MileageRule
   const bikes = station.bikes;
 
   if (station.id === 'seoul-gangnam' || station.id === 'daejeon-station') {
-    return [{ action: 'return', points: alt ? 350 : 400, enabled: true }];
+    return [{ action: 'return', points: alt ? 250 : 300, enabled: true }];
   }
   if (station.id === 'seoul-yeouinaru' || station.id === 'seoul-hongdae' || station.id === 'daejeon-expo') {
     return [{ action: 'rent', points: alt ? 250 : 300, enabled: true }];
+  }
+  if (station.id === 'seoul-gwanghwamun') {
+    return [
+      { action: 'rent', points: alt ? 100 : 150, enabled: true },
+      { action: 'return', points: alt ? 150 : 100, enabled: true },
+    ];
   }
 
   // Surplus stations -> reward renting bikes out
@@ -189,18 +196,27 @@ export function mileageOffers(station: LiveStation, refresh: MileageRefresh) {
   if (refresh.status !== 'ready') return [];
   const valid = (station.mileage ?? []).filter((rule) => rule.enabled && Number.isFinite(rule.points) && rule.points > 0);
   if (!valid.length) return [];
-  // Guarantee a station never surfaces simultaneous rent and return bonuses.
-  const primary = valid.reduce((best, rule) => rule.points > best.points ? rule : best, valid[0]);
-  return [{
-    action: primary.action,
-    points: primary.points,
-    label: (primary.action === 'rent' ? '대여' : '반납') + ' +' + primary.points.toLocaleString('ko-KR') + 'P',
-  }];
+
+  const byAction = new Map<'rent' | 'return', MileageRule>();
+  for (const rule of valid) {
+    const existing = byAction.get(rule.action);
+    if (!existing || rule.points > existing.points) byAction.set(rule.action, rule);
+  }
+
+  // Sort highest points first so map markers using offers[0] highlight the primary incentive.
+  return [...byAction.values()]
+    .sort((a, b) => b.points - a.points || (a.action === 'rent' ? -1 : 1))
+    .map((rule) => ({
+      action: rule.action,
+      points: rule.points,
+      label: (rule.action === 'rent' ? '대여' : '반납') + ' +' + rule.points.toLocaleString('ko-KR') + 'P',
+    }));
 }
 
 export type MileageOffer = ReturnType<typeof mileageOffers>[number];
 
 export type MileageSummary = {
+  targetType: MileageTargetType;
   rentPoints: number;
   returnPoints: number;
   offers: readonly MileageOffer[];
@@ -208,9 +224,13 @@ export type MileageSummary = {
 
 export function mileageSummary(station: LiveStation, refresh: MileageRefresh): MileageSummary {
   const offers = mileageOffers(station, refresh);
-  const active = offers[0];
-  const rentPoints = active?.action === 'rent' ? active.points : 0;
-  const returnPoints = active?.action === 'return' ? active.points : 0;
+  const rentPoints = offers.find((offer) => offer.action === 'rent')?.points ?? 0;
+  const returnPoints = offers.find((offer) => offer.action === 'return')?.points ?? 0;
+  const targetType: MileageTargetType =
+    rentPoints > 0 && returnPoints > 0 ? 'BOTH'
+      : rentPoints > 0 ? 'RENT'
+        : returnPoints > 0 ? 'RETURN'
+          : 'NONE';
 
-  return { rentPoints, returnPoints, offers };
+  return { targetType, rentPoints, returnPoints, offers };
 }
