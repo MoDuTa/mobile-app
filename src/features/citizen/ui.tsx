@@ -49,9 +49,9 @@ export function TextLine({ children, kind = 'body' }: { children: ReactNode; kin
   return <Copy accessibilityRole={kind === 'title' || kind === 'heading' ? 'header' : undefined} style={[styles.text, styles[kind]]}>{children}</Copy>;
 }
 
-export function Page({ title, subtitle, children, tab = false, footer }: { title: string; subtitle?: string; children?: ReactNode; tab?: boolean; footer?: ReactNode }) {
+export function Page({ title, subtitle, children, tab = false, standalone = false, footer }: { title: string; subtitle?: string; children?: ReactNode; tab?: boolean; standalone?: boolean; footer?: ReactNode }) {
   return (
-    <SafeAreaView style={styles.page} edges={tab ? ['top', 'left', 'right'] : ['left', 'right', 'bottom']}>
+    <SafeAreaView style={styles.page} edges={standalone ? ['top', 'left', 'right', 'bottom'] : tab ? ['top', 'left', 'right'] : ['left', 'right', 'bottom']}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
         <View style={styles.intro}>
           <TextLine kind="title">{title}</TextLine>

@@ -1,14 +1,14 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, Switch, View } from 'react-native';
-import { AuthLogin, providerLabels, SignUp } from './auth';
+import { AuthLogin, ChangePassword, FindLoginId, providerLabels, ResetPassword, SignUp } from './auth';
 import { cityServiceFor } from './city-passes';
 import { cardLabel, paymentName, paymentStatusLabels, paymentTenant } from './pay-model';
-import { arrearsTotal, deleteCurrentMember, demoProfile, demoStartingMileage, open, selectedCard, signOutMember, useCitizen } from './session';
+import { arrearsTotal, deleteCurrentMember, demoProfile, demoStartingMileage, linkSocialToCurrentMember, open, selectedCard, signOutMember, useCitizen } from './session';
 import { type } from './typography';
 import { Button, Card, Chip, color, Copy, Empty, Icon, InfoRow, MenuRow, Page, TextLine, won } from './ui';
 
-export { AuthLogin, AuthLogin as DemoLogin, SignUp };
+export { AuthLogin, AuthLogin as DemoLogin, ChangePassword, FindLoginId, ResetPassword, SignUp };
 
 export function ProfileHome() {
   const { state } = useCitizen();
@@ -29,12 +29,12 @@ export function ProfileHome() {
                   <TextLine kind="heading">{profile.name}님</TextLine>
                   <Chip>{providerLabels[profile.provider]}</Chip>
                 </View>
-                <TextLine kind="muted">{profile.email}</TextLine>
+                <TextLine kind="muted">{profile.loginId ? `@${profile.loginId} · ${profile.phone}` : profile.phone}</TextLine>
               </>
             ) : (
               <>
                 <TextLine kind="heading">로그인이 필요해요</TextLine>
-                <TextLine kind="muted">카카오·네이버 간편 로그인 또는 이메일로 시작해 보세요.</TextLine>
+                <TextLine kind="muted">카카오·네이버 간편 로그인 또는 휴대폰 가입으로 시작해 보세요.</TextLine>
               </>
             )}
           </View>
@@ -60,7 +60,8 @@ export function ProfileHome() {
       </View>
       <View style={profileStyles.section}>
         <Copy accessibilityRole="header" style={profileStyles.sectionTitle}>지원 및 설정</Copy>
-        <MenuRow variant="list" title="신고하기" icon="help" onPress={() => open('report')} />
+        <MenuRow variant="list" title="기존 서비스 이관 현황" icon="clock" onPress={() => open('migration-status')} />
+        <MenuRow variant="list" title="신고하기 · 내 신고 내역" icon="help" onPress={() => open('report')} />
         <MenuRow variant="list" title="계정 설정" icon="user" onPress={() => open('account')} />
       </View>
     </Page>
@@ -113,17 +114,22 @@ export function Account() {
   const [confirm, setConfirm] = useState(false);
   const profile = state.profile ?? demoProfile;
   const blocked = !!state.ride || arrearsTotal(state) > 0 || state.payments.some((item) => item.status === 'pending' || item.status === 'approving' || (item.status === 'paid' && item.fulfillAt && !item.fulfilled));
-  const marketingEnabled = profile.marketingConsent;
+  const notificationEnabled = profile.appNotificationEnabled;
+  const kakaoLinked = profile.linkedProviders.includes('kakao') || profile.provider === 'kakao';
+  const naverLinked = profile.linkedProviders.includes('naver') || profile.provider === 'naver';
+  const kakaoTakenByOther = Boolean(state.socialAccounts.kakao && state.socialAccounts.kakao.id !== profile.id);
+  const naverTakenByOther = Boolean(state.socialAccounts.naver && state.socialAccounts.naver.id !== profile.id);
+  const hasPassword = profile.provider === 'phone' || Boolean(profile.loginId && profile.provider !== 'demo');
 
-  function toggleMarketing(next: boolean) {
+  function toggleNotification(next: boolean) {
     change((value) => {
       const current = value.profile ?? demoProfile;
-      const updated = { ...current, marketingConsent: next };
+      const updated = { ...current, appNotificationEnabled: next };
       return {
         ...value,
         profile: updated,
         registeredAccounts: value.registeredAccounts.map((acc) =>
-          acc.id === current.id ? { ...acc, marketingConsent: next } : acc
+          acc.id === current.id ? { ...acc, appNotificationEnabled: next } : acc
         ),
         socialAccounts: current.provider === 'kakao' || current.provider === 'naver'
           ? { ...value.socialAccounts, [current.provider]: updated }
@@ -137,32 +143,52 @@ export function Account() {
       <Card>
         <TextLine kind="heading">내 계정</TextLine>
         <InfoRow label="이름" value={profile.name} />
-        <InfoRow label="이메일" value={profile.email} />
+        {profile.loginId ? <InfoRow label="아이디" value={profile.loginId} /> : null}
+        <InfoRow label="휴대폰 번호" value={profile.phone} />
         <InfoRow label="로그인 방식" value={providerLabels[profile.provider]} />
+        {hasPassword ? (
+          <Button title="비밀번호 변경" secondary onPress={() => open('change-password')} />
+        ) : null}
         <Button
           title="로그아웃"
           secondary
           onPress={() => {
             change((value) => signOutMember(value));
-            router.dismissTo('/profile');
+            router.dismissTo('/');
           }}
         />
       </Card>
       <Card>
         <TextLine kind="heading">간편 로그인 연결</TextLine>
-        <InfoRow label="카카오" value={state.socialAccounts.kakao ? '연결됨' : '미연결'} />
-        <InfoRow label="네이버" value={state.socialAccounts.naver ? '연결됨' : '미연결'} />
+        <InfoRow label="카카오" value={kakaoLinked ? '연결됨' : kakaoTakenByOther ? '다른 계정에 연결됨' : '미연결'} />
+        {!kakaoLinked ? (
+          <Button
+            title="카카오 계정 연결하기"
+            secondary
+            disabled={kakaoTakenByOther}
+            onPress={() => change((value) => linkSocialToCurrentMember(value, 'kakao'))}
+          />
+        ) : null}
+        <InfoRow label="네이버" value={naverLinked ? '연결됨' : naverTakenByOther ? '다른 계정에 연결됨' : '미연결'} />
+        {!naverLinked ? (
+          <Button
+            title="네이버 계정 연결하기"
+            secondary
+            disabled={naverTakenByOther}
+            onPress={() => change((value) => linkSocialToCurrentMember(value, 'naver'))}
+          />
+        ) : null}
       </Card>
       <Card>
         <View style={accountStyles.toggleRow}>
           <View style={accountStyles.toggleCopy}>
-            <TextLine kind="heading">혜택·마일리지 알림</TextLine>
-            <TextLine kind="muted">적립 혜택과 신규 지역 오픈 소식을 받아볼 수 있어요.</TextLine>
+            <TextLine kind="heading">앱 알림 수신 설정</TextLine>
+            <TextLine kind="muted">대여·반납·결제·신고 답변 등 서비스 푸시 알림을 받아볼 수 있어요.</TextLine>
           </View>
           <Switch
-            accessibilityLabel="혜택·마일리지 알림"
-            value={marketingEnabled}
-            onValueChange={toggleMarketing}
+            accessibilityLabel="앱 알림 수신 설정"
+            value={notificationEnabled}
+            onValueChange={toggleNotification}
             trackColor={{ false: color.line, true: color.accent }}
           />
         </View>
@@ -173,7 +199,7 @@ export function Account() {
         <Button title={confirm ? '삭제 확인' : '현재 계정 및 정보 삭제'} disabled={blocked} danger={confirm} secondary={!confirm} onPress={() => {
           if (!confirm) { setConfirm(true); return; }
           change((value) => deleteCurrentMember(value));
-          router.dismissTo('/profile');
+          router.dismissTo('/');
         }} />
       </Card>
     </Page>

@@ -1,6 +1,18 @@
+import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Switch, TextInput, TouchableOpacity, View } from 'react-native';
-import { demoProfile, open, signInMember, signUpMember, useCitizen, type AuthProvider, type MemberProfile } from './session';
+import {
+  changeCurrentPassword,
+  demoProfile,
+  normalizePhone,
+  open,
+  resetAccountPassword,
+  signInMember,
+  signUpMember,
+  useCitizen,
+  type AuthProvider,
+  type MemberProfile,
+} from './session';
 import { font, type } from './typography';
 import { Button, Chip, color, Copy, Field, Icon, InfoRow, Page, TextLine } from './ui';
 
@@ -13,8 +25,6 @@ const socialMeta: Record<SocialProvider, {
   fg: string;
   badgeBg: string;
   badgeFg: string;
-  defaultName: string;
-  defaultEmail: string;
 }> = {
   kakao: {
     label: '카카오',
@@ -23,8 +33,6 @@ const socialMeta: Record<SocialProvider, {
     fg: '#191919',
     badgeBg: '#FFF4B8',
     badgeFg: '#5C4700',
-    defaultName: '카카오 시민',
-    defaultEmail: 'kakao.user@moduta.kr',
   },
   naver: {
     label: '네이버',
@@ -33,49 +41,38 @@ const socialMeta: Record<SocialProvider, {
     fg: '#FFFFFF',
     badgeBg: '#E1F7EB',
     badgeFg: '#027A37',
-    defaultName: '네이버 시민',
-    defaultEmail: 'naver.user@moduta.kr',
   },
 };
 
 export const providerLabels: Record<AuthProvider, string> = {
-  email: '이메일 회원',
+  phone: '일반 회원',
   kakao: '카카오 로그인',
   naver: '네이버 로그인',
   demo: '체험 계정',
 };
 
 type TermItem = {
-  id: 'service' | 'privacy' | 'location' | 'marketing';
-  required: boolean;
+  id: 'service' | 'privacy' | 'location';
   title: string;
   summary: string;
 };
 
-const termsList: readonly TermItem[] = [
+// Account spec (F-ACC-01/02): 마케팅·혜택 알림 동의는 받지 않음
+const requiredTermsList: readonly TermItem[] = [
   {
     id: 'service',
-    required: true,
     title: '서비스 이용약관 동의',
     summary: '모두타 통합 공공자전거 대여·반납, 이용권 구매, 마일리지 적립 및 미납 정산에 관한 기본 이용 규칙입니다.',
   },
   {
     id: 'privacy',
-    required: true,
     title: '개인정보 수집 및 이용 동의',
-    summary: '회원 식별, 이용권 발급, 대여·반납 이력 관리 및 고객 문의를 위해 이름과 이메일 정보를 수집합니다.',
+    summary: '회원 식별, 본인 확인, 이용권 발급, 대여·반납 이력 관리 및 고객 문의를 위해 이름과 휴대폰 번호를 수집합니다.',
   },
   {
     id: 'location',
-    required: true,
     title: '위치기반서비스 이용약관 동의',
     summary: '주변 대여소 탐색, 반납 확인 실패 신고 위치 안내 등 위치 기반 기능을 제공하기 위해 사용됩니다.',
-  },
-  {
-    id: 'marketing',
-    required: false,
-    title: '혜택 및 마일리지 알림 수신 동의',
-    summary: '지자체별 마일리지 적립 혜택, 신규 서비스 오픈 및 이벤트 소식을 받아볼 수 있습니다.',
   },
 ];
 
@@ -85,7 +82,6 @@ const emptyConsents: ConsentMap = {
   service: false,
   privacy: false,
   location: false,
-  marketing: false,
 };
 
 function KakaoSymbol() {
@@ -183,11 +179,11 @@ function PasswordField({ label, value, placeholder, onChangeText, onSubmitEditin
 
 function TermsConsentList({ value, onChange }: { value: ConsentMap; onChange: (next: ConsentMap) => void }) {
   const [expanded, setExpanded] = useState<TermItem['id'] | null>(null);
-  const allChecked = termsList.every((item) => value[item.id]);
+  const allChecked = requiredTermsList.every((item) => value[item.id]);
 
   function toggleAll() {
     const next = !allChecked;
-    onChange({ service: next, privacy: next, location: next, marketing: next });
+    onChange({ service: next, privacy: next, location: next });
   }
 
   function toggleOne(id: TermItem['id']) {
@@ -207,14 +203,14 @@ function TermsConsentList({ value, onChange }: { value: ConsentMap; onChange: (n
           {allChecked ? <Icon name="check" size={14} tint={color.white} /> : null}
         </View>
         <View style={termsStyles.rowCopy}>
-          <Copy style={termsStyles.allLabel}>약관 전체 동의</Copy>
-          <Copy style={termsStyles.allCaption}>선택 항목을 포함해 모든 약관에 동의합니다.</Copy>
+          <Copy style={termsStyles.allLabel}>필수 약관 전체 동의</Copy>
+          <Copy style={termsStyles.allCaption}>서비스 이용에 필요한 필수 약관에 모두 동의합니다.</Copy>
         </View>
       </TouchableOpacity>
 
       <View style={termsStyles.divider} />
 
-      {termsList.map((item) => {
+      {requiredTermsList.map((item) => {
         const checked = value[item.id];
         const openDetail = expanded === item.id;
         return (
@@ -231,9 +227,7 @@ function TermsConsentList({ value, onChange }: { value: ConsentMap; onChange: (n
                   {checked ? <Icon name="check" size={14} tint={color.white} /> : null}
                 </View>
                 <Copy style={termsStyles.itemLabel}>
-                  <Copy style={item.required ? termsStyles.reqTag : termsStyles.optTag}>
-                    {item.required ? '[필수] ' : '[선택] '}
-                  </Copy>
+                  <Copy style={termsStyles.reqTag}>[필수] </Copy>
                   {item.title}
                 </Copy>
               </TouchableOpacity>
@@ -259,8 +253,13 @@ function TermsConsentList({ value, onChange }: { value: ConsentMap; onChange: (n
   );
 }
 
-function isEmailValid(email: string) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+function isPhoneValid(raw: string) {
+  const digits = raw.replace(/\D/g, '');
+  return /^01[016789]\d{7,8}$/.test(digits);
+}
+
+function isLoginIdValid(raw: string) {
+  return /^[a-z0-9_]{4,20}$/.test(raw.trim().toLowerCase());
 }
 
 function generateSixDigitCode() {
@@ -273,17 +272,162 @@ function formatTimer(seconds: number) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-export function AuthLogin({ onComplete, onSignUp }: { onComplete?: () => void; onSignUp?: () => void }) {
+function PhoneVerificationBlock({
+  phone,
+  onChangePhone,
+  verified,
+  onVerified,
+  checkDuplicate,
+  onError,
+}: {
+  phone: string;
+  onChangePhone: (next: string) => void;
+  verified: boolean;
+  onVerified: () => void;
+  checkDuplicate?: (normalized: string) => string | null;
+  onError: (message: string) => void;
+}) {
+  const [sentCode, setSentCode] = useState<string | null>(null);
+  const [codeInput, setCodeInput] = useState('');
+  const [expiresLeft, setExpiresLeft] = useState(0);
+  const [cooldownLeft, setCooldownLeft] = useState(0);
+
+  useEffect(() => {
+    if (!sentCode || verified) return;
+    if (expiresLeft <= 0 && cooldownLeft <= 0) return;
+    const timer = setInterval(() => {
+      setExpiresLeft((prev) => (prev > 0 ? prev - 1 : 0));
+      setCooldownLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [sentCode, verified, expiresLeft, cooldownLeft]);
+
+  function sendChallenge() {
+    onError('');
+    if (!isPhoneValid(phone)) {
+      onError('휴대폰 번호 10~11자리를 올바르게 입력해 주세요. (예: 010-1234-5678)');
+      return;
+    }
+    const formatted = normalizePhone(phone);
+    if (checkDuplicate) {
+      const dupError = checkDuplicate(formatted);
+      if (dupError) {
+        onError(dupError);
+        return;
+      }
+    }
+    onChangePhone(formatted);
+    setSentCode(generateSixDigitCode());
+    setCodeInput('');
+    setExpiresLeft(300);
+    setCooldownLeft(60);
+  }
+
+  function verifyChallenge() {
+    onError('');
+    if (!sentCode) {
+      onError('먼저 인증 문자를 발송해 주세요.');
+      return;
+    }
+    if (expiresLeft <= 0) {
+      onError('인증 시간이 만료됐어요. 인증 문자를 다시 발송해 주세요.');
+      return;
+    }
+    if (codeInput.trim() !== sentCode) {
+      onError('인증번호가 일치하지 않아요. 최신 6자리 번호를 확인해 주세요.');
+      return;
+    }
+    onVerified();
+  }
+
+  return (
+    <View style={authStyles.formSection}>
+      <Field
+        label="휴대폰 번호"
+        placeholder="010-1234-5678"
+        keyboardType="phone-pad"
+        editable={!verified}
+        value={phone}
+        onChangeText={(value) => {
+          onChangePhone(value);
+          setSentCode(null);
+          setCodeInput('');
+          setExpiresLeft(0);
+          setCooldownLeft(0);
+          onError('');
+        }}
+      />
+
+      {!verified ? (
+        <Button
+          title={
+            sentCode
+              ? cooldownLeft > 0
+                ? `인증 문자 재발송 (${cooldownLeft}초 대기)`
+                : '인증 문자 재발송'
+              : '인증 문자 받기'
+          }
+          secondary={Boolean(sentCode)}
+          disabled={!phone.trim() || cooldownLeft > 0}
+          onPress={sendChallenge}
+        />
+      ) : (
+        <View style={signUpStyles.verifiedBanner}>
+          <Icon name="check" size={18} tint={color.accent} />
+          <Copy style={signUpStyles.verifiedText}>휴대폰 본인 확인이 완료됐어요.</Copy>
+        </View>
+      )}
+
+      {sentCode && !verified ? (
+        <View style={signUpStyles.codeSection}>
+          <View style={signUpStyles.demoCodeCard}>
+            <View style={signUpStyles.demoCodeHeader}>
+              <Chip>체험 SMS 인증번호</Chip>
+              <Copy style={[signUpStyles.timerText, expiresLeft <= 30 && signUpStyles.timerWarn]}>
+                남은 시간 {formatTimer(expiresLeft)}
+              </Copy>
+            </View>
+            <Copy style={signUpStyles.demoCodeBody}>
+              문자 발송을 대신해 6자리 코드 <Copy style={signUpStyles.demoCodeValue}>{sentCode}</Copy>가 발급됐어요. 재발송은 60초 뒤에 가능하며 이전 번호는 무효가 돼요.
+            </Copy>
+            <TouchableOpacity
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              onPress={() => { setCodeInput(sentCode); onError(''); }}
+              style={authStyles.demoFillButton}
+            >
+              <Copy style={authStyles.demoFillText}>인증번호 자동 입력</Copy>
+            </TouchableOpacity>
+          </View>
+
+          <Field
+            label="문자 인증번호 6자리"
+            placeholder="숫자 6자리 입력"
+            keyboardType="number-pad"
+            maxLength={6}
+            value={codeInput}
+            onChangeText={(value) => { setCodeInput(value.replace(/\D/g, '')); onError(''); }}
+            onSubmitEditing={verifyChallenge}
+          />
+          <Button title="인증번호 확인" disabled={codeInput.length !== 6} onPress={verifyChallenge} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+export function AuthLogin({ onComplete, onSignUp, standalone = false }: { onComplete?: () => void; onSignUp?: () => void; standalone?: boolean }) {
   const { state, change } = useCitizen();
-  const [identifier, setIdentifier] = useState('');
+  const [loginId, setLoginId] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState('');
   const [socialBusy, setSocialBusy] = useState<SocialProvider | null>(null);
   const [pendingSocial, setPendingSocial] = useState<{
     provider: SocialProvider;
+    phone: string;
+    phoneVerified: boolean;
     name: string;
-    email: string;
     consents: ConsentMap;
   } | null>(null);
   const socialTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -298,31 +442,37 @@ export function AuthLogin({ onComplete, onSignUp }: { onComplete?: () => void; o
   }
 
   function submitCredentials() {
-    const trimmed = identifier.trim();
+    const trimmed = loginId.trim();
     const normalized = trimmed.toLowerCase();
     if (!trimmed || !password) {
-      setError('이메일(또는 아이디)과 비밀번호를 모두 입력해 주세요.');
+      setError('아이디와 비밀번호를 모두 입력해 주세요.');
       return;
     }
 
-    if ((normalized === 'admin' || normalized === 'admin@moduta.kr') && password === 'admin') {
+    if (normalized === 'admin' && password === 'admin') {
       completeLogin(demoProfile, rememberMe);
       return;
     }
 
-    const matched = state.registeredAccounts.find((account) => account.email.toLowerCase() === normalized);
+    const matched = state.registeredAccounts.find((account) => account.loginId.toLowerCase() === normalized);
     if (!matched || matched.password !== password) {
-      setError('이메일 또는 비밀번호가 맞지 않아요. 회원가입하거나 체험 계정(admin / admin)을 사용해 보세요.');
+      setError('아이디 또는 비밀번호가 맞지 않아요. 회원가입하거나 체험 계정(admin / admin)을 사용해 보세요.');
       return;
     }
+
+    const linkedProviders: ('kakao' | 'naver')[] = [];
+    if (state.socialAccounts.kakao?.id === matched.id) linkedProviders.push('kakao');
+    if (state.socialAccounts.naver?.id === matched.id) linkedProviders.push('naver');
 
     completeLogin(
       {
         id: matched.id,
+        loginId: matched.loginId,
         name: matched.name,
-        email: matched.email,
-        provider: 'email',
-        marketingConsent: matched.marketingConsent,
+        phone: matched.phone,
+        provider: 'phone',
+        linkedProviders,
+        appNotificationEnabled: matched.appNotificationEnabled,
         createdAt: matched.createdAt,
       },
       rememberMe,
@@ -340,11 +490,11 @@ export function AuthLogin({ onComplete, onSignUp }: { onComplete?: () => void; o
         completeLogin(existing, rememberMe);
         return;
       }
-      const meta = socialMeta[provider];
       setPendingSocial({
         provider,
-        name: meta.defaultName,
-        email: meta.defaultEmail,
+        phone: '',
+        phoneVerified: false,
+        name: '',
         consents: { ...emptyConsents },
       });
     }, 450);
@@ -352,7 +502,12 @@ export function AuthLogin({ onComplete, onSignUp }: { onComplete?: () => void; o
 
   function finishSocialSignUp() {
     if (!pendingSocial) return;
-    if (!pendingSocial.name.trim() || pendingSocial.name.trim().length < 2) {
+    if (!pendingSocial.phoneVerified) {
+      setError('휴대폰 문자 인증을 먼저 완료해 주세요.');
+      return;
+    }
+    const trimmedName = pendingSocial.name.trim();
+    if (trimmedName.length < 2) {
       setError('이름은 2자 이상 입력해 주세요.');
       return;
     }
@@ -361,33 +516,62 @@ export function AuthLogin({ onComplete, onSignUp }: { onComplete?: () => void; o
       setError('필수 약관에 모두 동의해 주세요.');
       return;
     }
-    const profile: MemberProfile = {
-      id: `${pendingSocial.provider}-${Date.now()}`,
-      name: pendingSocial.name.trim(),
-      email: pendingSocial.email,
-      provider: pendingSocial.provider,
-      marketingConsent: pendingSocial.consents.marketing,
-      createdAt: Date.now(),
-    };
+
+    const normalizedPhone = normalizePhone(pendingSocial.phone);
+    // Account spec (API-ACC-07): 같은 번호·같은 이름의 기존 일반 계정이 있으면 연결
+    const existingMember = state.registeredAccounts.find(
+      (acc) => normalizePhone(acc.phone) === normalizedPhone && acc.name === trimmedName,
+    );
+
+    const profile: MemberProfile = existingMember
+      ? {
+          id: existingMember.id,
+          loginId: existingMember.loginId,
+          name: existingMember.name,
+          phone: existingMember.phone,
+          provider: pendingSocial.provider,
+          linkedProviders: [pendingSocial.provider],
+          appNotificationEnabled: existingMember.appNotificationEnabled,
+          createdAt: existingMember.createdAt,
+        }
+      : {
+          id: `${pendingSocial.provider}-${Date.now()}`,
+          name: trimmedName,
+          phone: normalizedPhone,
+          provider: pendingSocial.provider,
+          linkedProviders: [pendingSocial.provider],
+          appNotificationEnabled: true,
+          createdAt: Date.now(),
+        };
+
     completeLogin(profile, rememberMe, pendingSocial.provider);
   }
 
   if (pendingSocial) {
     const meta = socialMeta[pendingSocial.provider];
     const requiredOk = pendingSocial.consents.service && pendingSocial.consents.privacy && pendingSocial.consents.location;
+    const canSubmit = pendingSocial.phoneVerified && pendingSocial.name.trim().length >= 2 && requiredOk;
     return (
       <Page
-        title={`${meta.label} 계정으로 시작하기`}
-        subtitle="최초 1회 약관 동의 후 바로 이용할 수 있어요."
+        standalone={standalone}
+        title={`${meta.label} 계정으로 가입`}
+        subtitle="처음 사용하는 소셜 계정이에요. 휴대폰 확인과 이름 입력, 필수 약관 동의 후 시작할 수 있어요."
       >
         <View style={authStyles.socialProfileCard}>
           <View style={[authStyles.providerBadge, { backgroundColor: meta.badgeBg }]}>
-            <Copy style={[authStyles.providerBadgeText, { color: meta.badgeFg }]}>{meta.label} 연동</Copy>
+            <Copy style={[authStyles.providerBadgeText, { color: meta.badgeFg }]}>{meta.label} 인증 완료</Copy>
           </View>
-          <InfoRow label="연결 이메일" value={pendingSocial.email} />
+          <TextLine kind="muted">같은 휴대폰 번호와 이름의 기존 계정이 있으면 자동으로 연결돼요.</TextLine>
+          <PhoneVerificationBlock
+            phone={pendingSocial.phone}
+            onChangePhone={(phone) => setPendingSocial((prev) => prev ? { ...prev, phone, phoneVerified: false } : prev)}
+            verified={pendingSocial.phoneVerified}
+            onVerified={() => setPendingSocial((prev) => prev ? { ...prev, phoneVerified: true } : prev)}
+            onError={setError}
+          />
           <Field
-            label="사용할 이름"
-            placeholder="이름 또는 닉네임"
+            label="이름"
+            placeholder="실명 또는 이름 2자 이상"
             value={pendingSocial.name}
             onChangeText={(name) => {
               setPendingSocial((prev) => prev ? { ...prev, name } : prev);
@@ -409,7 +593,7 @@ export function AuthLogin({ onComplete, onSignUp }: { onComplete?: () => void; o
         <View style={authStyles.stackGap}>
           <Button
             title="동의하고 시작하기"
-            disabled={!requiredOk}
+            disabled={!canSubmit}
             onPress={finishSocialSignUp}
           />
           <Button
@@ -424,19 +608,19 @@ export function AuthLogin({ onComplete, onSignUp }: { onComplete?: () => void; o
 
   return (
     <Page
+      standalone={standalone}
       title="로그인"
       subtitle="하나의 계정으로 전국 공공자전거를 이용해 보세요."
     >
       <View style={authStyles.formSection}>
         <Field
-          label="이메일"
-          placeholder="example@moduta.kr 또는 admin"
-          keyboardType="email-address"
+          label="아이디"
+          placeholder="아이디 입력 (체험: admin)"
           autoCapitalize="none"
           autoCorrect={false}
-          autoComplete="email"
-          value={identifier}
-          onChangeText={(value) => { setIdentifier(value); setError(''); }}
+          autoComplete="username"
+          value={loginId}
+          onChangeText={(value) => { setLoginId(value); setError(''); }}
         />
         <PasswordField
           label="비밀번호"
@@ -457,17 +641,15 @@ export function AuthLogin({ onComplete, onSignUp }: { onComplete?: () => void; o
             />
             <Copy style={authStyles.rememberLabel}>자동 로그인</Copy>
           </View>
-          <TouchableOpacity
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            onPress={() => {
-              if (onSignUp) onSignUp();
-              else open('signup');
-            }}
-            style={authStyles.textLinkButton}
-          >
-            <Copy style={authStyles.textLink}>이메일 회원가입</Copy>
-          </TouchableOpacity>
+          <View style={authStyles.helpLinks}>
+            <TouchableOpacity activeOpacity={0.7} accessibilityRole="button" onPress={() => open('find-id')} style={authStyles.textLinkButton}>
+              <Copy style={authStyles.textLinkMuted}>아이디 찾기</Copy>
+            </TouchableOpacity>
+            <Copy style={authStyles.linkDot}>·</Copy>
+            <TouchableOpacity activeOpacity={0.7} accessibilityRole="button" onPress={() => open('reset-password')} style={authStyles.textLinkButton}>
+              <Copy style={authStyles.textLinkMuted}>비밀번호 재설정</Copy>
+            </TouchableOpacity>
+          </View>
         </View>
 
         {error ? <View accessibilityLiveRegion="polite"><TextLine kind="danger">{error}</TextLine></View> : null}
@@ -499,7 +681,7 @@ export function AuthLogin({ onComplete, onSignUp }: { onComplete?: () => void; o
       <View style={authStyles.signupBanner}>
         <View style={authStyles.signupCopy}>
           <Copy style={authStyles.signupTitle}>아직 모두타 계정이 없으신가요?</Copy>
-          <Copy style={authStyles.signupSub}>이메일 인증만으로 1분 만에 가입할 수 있어요.</Copy>
+          <Copy style={authStyles.signupSub}>휴대폰 문자 확인으로 간편하게 가입할 수 있어요.</Copy>
         </View>
         <Button
           title="회원가입"
@@ -512,6 +694,19 @@ export function AuthLogin({ onComplete, onSignUp }: { onComplete?: () => void; o
         />
       </View>
 
+      <View style={authStyles.signupBanner}>
+        <View style={authStyles.signupCopy}>
+          <Copy style={authStyles.signupTitle}>기존 지역 서비스에서 오셨나요?</Copy>
+          <Copy style={authStyles.signupSub}>따릉이·타슈 등에서 이관된 회원은 첫 로그인으로 계정을 전환해 주세요.</Copy>
+        </View>
+        <Button
+          title="이관 회원 첫 로그인"
+          secondary
+          disabled={socialBusy !== null}
+          onPress={() => open('first-login')}
+        />
+      </View>
+
       <View style={authStyles.demoBox}>
         <View style={authStyles.demoHeader}>
           <Chip tone="plain">체험 계정 안내</Chip>
@@ -519,7 +714,7 @@ export function AuthLogin({ onComplete, onSignUp }: { onComplete?: () => void; o
             activeOpacity={0.7}
             accessibilityRole="button"
             onPress={() => {
-              setIdentifier('admin');
+              setLoginId('admin');
               setPassword('admin');
               setError('');
             }}
@@ -535,8 +730,8 @@ export function AuthLogin({ onComplete, onSignUp }: { onComplete?: () => void; o
 }
 
 const signUpSteps = [
-  { step: 1, label: '이메일 인증' },
-  { step: 2, label: '정보 입력' },
+  { step: 1, label: '휴대폰 인증' },
+  { step: 2, label: '아이디·정보' },
   { step: 3, label: '약관 동의' },
 ] as const;
 
@@ -544,33 +739,23 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
   const { state, change } = useCitizen();
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
 
-  // Step 1: Email availability + 6-digit verification
-  const [email, setEmail] = useState('');
-  const [emailChecked, setEmailChecked] = useState(false);
-  const [sentCode, setSentCode] = useState<string | null>(null);
-  const [codeInput, setCodeInput] = useState('');
-  const [secondsLeft, setSecondsLeft] = useState(0);
-  const [verified, setVerified] = useState(false);
+  // Step 1: Phone availability + SMS 6-digit verification (F-ACC-01)
+  const [phone, setPhone] = useState('');
+  const [phoneVerified, setPhoneVerified] = useState(false);
 
-  // Step 2: Profile + Password
+  // Step 2: loginId + Password + Name
+  const [loginId, setLoginId] = useState('');
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [passwordConfirm, setPasswordConfirm] = useState('');
 
-  // Step 3: Consents
+  // Step 3: Required consents only (no marketing consent per backend spec)
   const [consents, setConsents] = useState<ConsentMap>({ ...emptyConsents });
   const [error, setError] = useState('');
   const [createdProfile, setCreatedProfile] = useState<MemberProfile | null>(null);
 
-  useEffect(() => {
-    if (!sentCode || verified || secondsLeft <= 0) return;
-    const timer = setInterval(() => {
-      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [sentCode, verified, secondsLeft]);
-
-  const normalizedEmail = email.trim().toLowerCase();
+  const normalizedLoginId = loginId.trim().toLowerCase();
+  const loginIdValid = isLoginIdValid(loginId);
   const hasMinLength = password.length >= 8;
   const hasLetter = /[A-Za-z]/.test(password);
   const hasNumber = /\d/.test(password);
@@ -578,46 +763,9 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
   const passwordsMatch = password.length > 0 && password === passwordConfirm;
   const requiredConsentsOk = consents.service && consents.privacy && consents.location;
 
-  function checkAndSendCode() {
-    setError('');
-    if (!isEmailValid(email)) {
-      setError('올바른 이메일 주소를 입력해 주세요.');
-      return;
-    }
-    const duplicated = normalizedEmail === 'admin@moduta.kr'
-      || state.registeredAccounts.some((acc) => acc.email.toLowerCase() === normalizedEmail);
-    if (duplicated) {
-      setError('이미 가입된 이메일이에요. 로그인하거나 다른 이메일을 입력해 주세요.');
-      return;
-    }
-    const nextCode = generateSixDigitCode();
-    setEmailChecked(true);
-    setSentCode(nextCode);
-    setCodeInput('');
-    setVerified(false);
-    setSecondsLeft(300);
-  }
-
-  function verifyCode() {
-    setError('');
-    if (!sentCode) {
-      setError('먼저 인증번호를 발송해 주세요.');
-      return;
-    }
-    if (secondsLeft <= 0) {
-      setError('인증 시간이 만료됐어요. 인증번호를 다시 발송해 주세요.');
-      return;
-    }
-    if (codeInput.trim() !== sentCode) {
-      setError('인증번호가 일치하지 않아요. 최신 인증번호 6자리를 확인해 주세요.');
-      return;
-    }
-    setVerified(true);
-  }
-
   function goToStep2() {
-    if (!verified) {
-      setError('이메일 인증을 먼저 완료해 주세요.');
+    if (!phoneVerified) {
+      setError('휴대폰 문자 인증을 먼저 완료해 주세요.');
       return;
     }
     setError('');
@@ -626,6 +774,16 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
 
   function goToStep3() {
     setError('');
+    if (!loginIdValid) {
+      setError('아이디는 영문 소문자·숫자·밑줄(_)로 4~20자 입력해 주세요.');
+      return;
+    }
+    const duplicatedId = normalizedLoginId === 'admin'
+      || state.registeredAccounts.some((acc) => acc.loginId.toLowerCase() === normalizedLoginId);
+    if (duplicatedId) {
+      setError('이미 사용 중인 아이디예요. 다른 아이디를 입력해 주세요.');
+      return;
+    }
     if (name.trim().length < 2) {
       setError('이름은 2자 이상 입력해 주세요.');
       return;
@@ -650,22 +808,26 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
     const now = Date.now();
     const id = `member-${now}`;
     const trimmedName = name.trim();
+    const formattedPhone = normalizePhone(phone);
     const profile: MemberProfile = {
       id,
+      loginId: normalizedLoginId,
       name: trimmedName,
-      email: normalizedEmail,
-      provider: 'email',
-      marketingConsent: consents.marketing,
+      phone: formattedPhone,
+      provider: 'phone',
+      linkedProviders: [],
+      appNotificationEnabled: true,
       createdAt: now,
     };
     change((value) => signUpMember(
       value,
       {
         id,
-        email: normalizedEmail,
+        loginId: normalizedLoginId,
+        phone: formattedPhone,
         password,
         name: trimmedName,
-        marketingConsent: consents.marketing,
+        appNotificationEnabled: true,
         createdAt: now,
       },
       profile,
@@ -691,9 +853,9 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
         </View>
         <View style={signUpStyles.summaryCard}>
           <InfoRow label="이름" value={createdProfile.name} />
-          <InfoRow label="이메일" value={createdProfile.email} />
-          <InfoRow label="가입 방식" value="이메일 회원" />
-          <InfoRow label="혜택 알림" value={createdProfile.marketingConsent ? '수신 동의' : '미동의'} />
+          <InfoRow label="아이디" value={createdProfile.loginId ?? '-'} />
+          <InfoRow label="휴대폰 번호" value={createdProfile.phone} />
+          <InfoRow label="가입 방식" value="일반 회원" />
         </View>
       </Page>
     );
@@ -704,21 +866,21 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
       title="회원가입"
       subtitle={
         step === 1
-          ? '로그인에 사용할 이메일을 인증해 주세요.'
+          ? '본인 확인을 위해 휴대폰 번호를 인증해 주세요.'
           : step === 2
-            ? '이름과 비밀번호를 설정해 주세요.'
-            : '서비스 이용을 위해 약관에 동의해 주세요.'
+            ? '로그인에 사용할 아이디와 비밀번호, 이름을 입력해 주세요.'
+            : '서비스 이용을 위해 필수 약관에 동의해 주세요.'
       }
       footer={
         step === 1 ? (
-          <Button title="다음" disabled={!verified} onPress={goToStep2} />
+          <Button title="다음" disabled={!phoneVerified} onPress={goToStep2} />
         ) : step === 2 ? (
           <View style={signUpStyles.footerRow}>
             <View style={signUpStyles.footerHalf}>
               <Button title="이전" secondary onPress={() => { setError(''); setStep(1); }} />
             </View>
             <View style={signUpStyles.footerHalf}>
-              <Button title="다음" disabled={!name.trim() || !passwordValid || !passwordsMatch} onPress={goToStep3} />
+              <Button title="다음" disabled={!loginIdValid || name.trim().length < 2 || !passwordValid || !passwordsMatch} onPress={goToStep3} />
             </View>
           </View>
         ) : (
@@ -749,81 +911,31 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
       </View>
 
       {step === 1 ? (
-        <View style={authStyles.formSection}>
-          <Field
-            label="이메일"
-            placeholder="name@example.com"
-            keyboardType="email-address"
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete="email"
-            editable={!verified}
-            value={email}
-            onChangeText={(value) => {
-              setEmail(value);
-              setEmailChecked(false);
-              setSentCode(null);
-              setVerified(false);
-              setSecondsLeft(0);
-              setError('');
-            }}
-          />
-
-          {!verified ? (
-            <Button
-              title={sentCode ? '인증번호 재발송' : '중복 확인 및 인증번호 발송'}
-              secondary={Boolean(sentCode)}
-              disabled={!email.trim()}
-              onPress={checkAndSendCode}
-            />
-          ) : (
-            <View style={signUpStyles.verifiedBanner}>
-              <Icon name="check" size={18} tint={color.accent} />
-              <Copy style={signUpStyles.verifiedText}>이메일 인증이 완료됐어요.</Copy>
-            </View>
-          )}
-
-          {emailChecked && sentCode && !verified ? (
-            <View style={signUpStyles.codeSection}>
-              <View style={signUpStyles.demoCodeCard}>
-                <View style={signUpStyles.demoCodeHeader}>
-                  <Chip>체험 인증번호</Chip>
-                  <Copy style={[signUpStyles.timerText, secondsLeft <= 30 && signUpStyles.timerWarn]}>
-                    남은 시간 {formatTimer(secondsLeft)}
-                  </Copy>
-                </View>
-                <Copy style={signUpStyles.demoCodeBody}>
-                  메일 발송을 대신해 6자리 코드 <Copy style={signUpStyles.demoCodeValue}>{sentCode}</Copy>가 발급됐어요. 재발송하면 이전 번호는 무효가 돼요.
-                </Copy>
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  onPress={() => { setCodeInput(sentCode); setError(''); }}
-                  style={authStyles.demoFillButton}
-                >
-                  <Copy style={authStyles.demoFillText}>인증번호 자동 입력</Copy>
-                </TouchableOpacity>
-              </View>
-
-              <Field
-                label="인증번호 6자리"
-                placeholder="숫자 6자리 입력"
-                keyboardType="number-pad"
-                maxLength={6}
-                value={codeInput}
-                onChangeText={(value) => { setCodeInput(value.replace(/\D/g, '')); setError(''); }}
-                onSubmitEditing={verifyCode}
-              />
-              <Button title="인증번호 확인" disabled={codeInput.length !== 6} onPress={verifyCode} />
-            </View>
-          ) : null}
-        </View>
+        <PhoneVerificationBlock
+          phone={phone}
+          onChangePhone={(next) => { setPhone(next); setPhoneVerified(false); }}
+          verified={phoneVerified}
+          onVerified={() => setPhoneVerified(true)}
+          checkDuplicate={(formatted) => {
+            const exists = state.registeredAccounts.some((acc) => normalizePhone(acc.phone) === formatted);
+            return exists ? '이미 가입된 휴대폰 번호예요. 로그인하거나 아이디 찾기를 이용해 주세요.' : null;
+          }}
+          onError={setError}
+        />
       ) : null}
 
       {step === 2 ? (
         <View style={authStyles.formSection}>
           <Field
-            label="이름 (또는 닉네임)"
+            label="아이디"
+            placeholder="영문 소문자·숫자 4~20자"
+            autoCapitalize="none"
+            autoCorrect={false}
+            value={loginId}
+            onChangeText={(value) => { setLoginId(value); setError(''); }}
+          />
+          <Field
+            label="이름"
             placeholder="2자 이상 입력"
             autoCorrect={false}
             value={name}
@@ -865,6 +977,179 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
       ) : null}
 
       {error ? <View accessibilityLiveRegion="polite"><TextLine kind="danger">{error}</TextLine></View> : null}
+    </Page>
+  );
+}
+
+// F-ACC-36: 시민 아이디 찾기
+export function FindLoginId() {
+  const { state } = useCitizen();
+  const [phone, setPhone] = useState('');
+  const [verified, setVerified] = useState(false);
+  const [name, setName] = useState('');
+  const [foundId, setFoundId] = useState<string | null>(null);
+  const [error, setError] = useState('');
+
+  function lookup() {
+    setError('');
+    if (!verified) {
+      setError('휴대폰 문자 인증을 먼저 완료해 주세요.');
+      return;
+    }
+    if (name.trim().length < 2) {
+      setError('가입한 이름을 입력해 주세요.');
+      return;
+    }
+    const formatted = normalizePhone(phone);
+    if (formatted === demoProfile.phone && name.trim() === demoProfile.name) {
+      setFoundId('admin');
+      return;
+    }
+    const matched = state.registeredAccounts.find(
+      (acc) => normalizePhone(acc.phone) === formatted && acc.name === name.trim(),
+    );
+    if (!matched) {
+      setError('입력한 정보와 일치하는 아이디를 찾지 못했어요.');
+      return;
+    }
+    setFoundId(matched.loginId);
+  }
+
+  if (foundId) {
+    return (
+      <Page title="아이디 찾기 결과" subtitle="입력한 본인 정보와 일치하는 아이디예요.">
+        <View style={signUpStyles.summaryCard}>
+          <Chip>아이디 확인</Chip>
+          <InfoRow label="아이디" value={foundId} />
+        </View>
+        <Button title="로그인하러 가기" onPress={() => router.dismissTo('/')} />
+        <Button title="비밀번호 재설정" secondary onPress={() => router.replace({ pathname: '/citizen/[screen]', params: { screen: 'reset-password' } })} />
+      </Page>
+    );
+  }
+
+  return (
+    <Page title="아이디 찾기" subtitle="가입 시 등록한 휴대폰 번호와 이름으로 아이디를 확인할 수 있어요.">
+      <PhoneVerificationBlock
+        phone={phone}
+        onChangePhone={(next) => { setPhone(next); setVerified(false); }}
+        verified={verified}
+        onVerified={() => setVerified(true)}
+        onError={setError}
+      />
+      <Field label="이름" placeholder="가입한 이름 입력" value={name} onChangeText={(v) => { setName(v); setError(''); }} />
+      {error ? <View accessibilityLiveRegion="polite"><TextLine kind="danger">{error}</TextLine></View> : null}
+      <Button title="아이디 확인" disabled={!verified || name.trim().length < 2} onPress={lookup} />
+    </Page>
+  );
+}
+
+// F-ACC-06: 시민 비밀번호 재설정
+export function ResetPassword() {
+  const { state, change } = useCitizen();
+  const [phone, setPhone] = useState('');
+  const [verified, setVerified] = useState(false);
+  const [name, setName] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState('');
+
+  const validPw = newPassword.length >= 8 && /[A-Za-z]/.test(newPassword) && /\d/.test(newPassword);
+  const matchPw = newPassword.length > 0 && newPassword === confirmPassword;
+
+  function submit() {
+    setError('');
+    if (!verified) { setError('휴대폰 문자 인증을 먼저 완료해 주세요.'); return; }
+    if (name.trim().length < 2) { setError('가입한 이름을 입력해 주세요.'); return; }
+    if (!validPw) { setError('새 비밀번호는 영문·숫자 포함 8자 이상이어야 해요.'); return; }
+    if (!matchPw) { setError('비밀번호 확인이 일치하지 않아요.'); return; }
+    const formatted = normalizePhone(phone);
+    const exists = state.registeredAccounts.some(
+      (acc) => normalizePhone(acc.phone) === formatted && acc.name === name.trim(),
+    );
+    if (exists) {
+      change((value) => resetAccountPassword(value, formatted, name.trim(), newPassword));
+    }
+    setDone(true);
+  }
+
+  if (done) {
+    return (
+      <Page title="비밀번호 재설정 완료" subtitle="입력한 정보가 일치하면 새 비밀번호가 적용돼요.">
+        <Button title="로그인하러 가기" onPress={() => router.dismissTo('/')} />
+      </Page>
+    );
+  }
+
+  return (
+    <Page title="비밀번호 재설정" subtitle="휴대폰 문자 확인과 이름 확인 후 새 비밀번호를 설정할 수 있어요.">
+      <PhoneVerificationBlock
+        phone={phone}
+        onChangePhone={(next) => { setPhone(next); setVerified(false); }}
+        verified={verified}
+        onVerified={() => setVerified(true)}
+        onError={setError}
+      />
+      <Field label="이름" placeholder="가입한 이름 입력" value={name} onChangeText={(v) => { setName(v); setError(''); }} />
+      <PasswordField label="새 비밀번호" placeholder="영문·숫자 포함 8자 이상" value={newPassword} onChangeText={(v) => { setNewPassword(v); setError(''); }} />
+      <PasswordField label="새 비밀번호 확인" placeholder="새 비밀번호 한 번 더 입력" value={confirmPassword} onChangeText={(v) => { setConfirmPassword(v); setError(''); }} />
+      {error ? <View accessibilityLiveRegion="polite"><TextLine kind="danger">{error}</TextLine></View> : null}
+      <Button title="비밀번호 재설정" disabled={!verified || name.trim().length < 2 || !validPw || !matchPw} onPress={submit} />
+    </Page>
+  );
+}
+
+// F-ACC-07: 로그인 상태에서 비밀번호 변경
+export function ChangePassword() {
+  const { state, change } = useCitizen();
+  const [currentPw, setCurrentPw] = useState('');
+  const [nextPw, setNextPw] = useState('');
+  const [confirmPw, setConfirmPw] = useState('');
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState('');
+
+  const validPw = nextPw.length >= 8 && /[A-Za-z]/.test(nextPw) && /\d/.test(nextPw);
+  const matchPw = nextPw.length > 0 && nextPw === confirmPw;
+
+  function submit() {
+    setError('');
+    const acc = state.registeredAccounts.find((item) => item.id === state.profile?.id);
+    if (!acc) {
+      setError('일반 회원 계정에서만 비밀번호를 변경할 수 있어요.');
+      return;
+    }
+    if (acc.password !== currentPw) {
+      setError('현재 비밀번호가 일치하지 않아요.');
+      return;
+    }
+    if (!validPw) {
+      setError('새 비밀번호는 영문·숫자 포함 8자 이상이어야 해요.');
+      return;
+    }
+    if (!matchPw) {
+      setError('새 비밀번호 확인이 일치하지 않아요.');
+      return;
+    }
+    change((value) => changeCurrentPassword(value, nextPw));
+    setDone(true);
+  }
+
+  if (done) {
+    return (
+      <Page title="비밀번호가 변경됐어요" subtitle="다음 로그인부터 새 비밀번호로 로그인해 주세요.">
+        <Button title="계정 설정으로 돌아가기" onPress={() => router.back()} />
+      </Page>
+    );
+  }
+
+  return (
+    <Page title="비밀번호 변경" subtitle="현재 비밀번호를 확인한 뒤 새 비밀번호로 변경할 수 있어요.">
+      <PasswordField label="현재 비밀번호" placeholder="현재 비밀번호 입력" value={currentPw} onChangeText={(v) => { setCurrentPw(v); setError(''); }} />
+      <PasswordField label="새 비밀번호" placeholder="영문·숫자 포함 8자 이상" value={nextPw} onChangeText={(v) => { setNextPw(v); setError(''); }} />
+      <PasswordField label="새 비밀번호 확인" placeholder="새 비밀번호 한 번 더 입력" value={confirmPw} onChangeText={(v) => { setConfirmPw(v); setError(''); }} />
+      {error ? <View accessibilityLiveRegion="polite"><TextLine kind="danger">{error}</TextLine></View> : null}
+      <Button title="비밀번호 변경" disabled={!currentPw || !validPw || !matchPw} onPress={submit} />
     </Page>
   );
 }
@@ -939,13 +1224,16 @@ const authStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 12,
+    flexWrap: 'wrap',
+    gap: 8,
     paddingVertical: 2,
   },
   rememberRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   rememberLabel: { ...type.label, color: color.ink },
+  helpLinks: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   textLinkButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
-  textLink: { ...type.label, color: color.accent },
+  textLinkMuted: { ...type.caption, fontFamily: font.semibold, color: color.muted },
+  linkDot: { ...type.caption, color: color.muted },
   dividerRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1043,7 +1331,6 @@ const termsStyles = StyleSheet.create({
   checkboxChecked: { backgroundColor: color.accent, borderColor: color.accent },
   itemLabel: { ...type.body, fontSize: 15, lineHeight: 22, color: color.ink, flex: 1, minWidth: 0 },
   reqTag: { ...type.label, fontSize: 14, color: color.accent },
-  optTag: { ...type.label, fontSize: 14, color: color.muted },
   detailToggle: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   detailToggleText: { ...type.caption, color: color.muted, textDecorationLine: 'underline' },
   summaryBox: {
