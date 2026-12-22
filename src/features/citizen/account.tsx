@@ -181,7 +181,6 @@ export function Mileage() {
 
       <Card>
         <TextLine kind="heading">적립 한도 현황</TextLine>
-        <InfoRow label="1회 적립 한도" value={summary.rideLimit.toLocaleString('ko-KR') + 'P'} />
         <InfoRow
           label="오늘 적립"
           value={`${summary.todayEarned.toLocaleString('ko-KR')}P / ${summary.dailyLimit.toLocaleString('ko-KR')}P (남음 ${summary.todayRemaining.toLocaleString('ko-KR')}P)`}
