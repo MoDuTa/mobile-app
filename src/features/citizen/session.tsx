@@ -30,6 +30,10 @@ export type DemoReport = {
   bike?: string;
   stationId?: string;
   content?: string;
+  createdAt?: number;
+  status?: 'RECEIVED' | 'IN_PROGRESS' | 'CLOSED';
+  reply?: string;
+  repliedAt?: number;
 };
 export const demoStartingMileage = 300_000;
 

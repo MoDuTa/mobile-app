@@ -4,7 +4,7 @@ import { StyleSheet, TouchableOpacity, View } from 'react-native';
 import { bikeTenant, isDemoBike, stations } from './data';
 import { open, useCitizen, useClock, type DemoReport } from './session';
 import { type } from './typography';
-import { Button, Card, Chip, color, Copy, Field, InfoRow, MenuRow, Page, TextLine, type IconName } from './ui';
+import { Button, Card, Chip, color, Copy, Empty, Field, InfoRow, MenuRow, Page, TextLine, type IconName } from './ui';
 
 // Report spec (API-RPT-01): BREAKDOWN(BRAKE/PEDAL/LOCK/OTHER), LOSS(분실·도난), INQUIRY(기타 문의)
 const categories = [
@@ -20,9 +20,16 @@ const faultSubTypes = [
   { id: 'OTHER', label: '기타' },
 ] as const;
 
+const reportStatusMeta: Record<'RECEIVED' | 'IN_PROGRESS' | 'CLOSED', { label: string; tone: 'amber' | 'green' | 'plain' }> = {
+  RECEIVED: { label: '접수 완료', tone: 'amber' },
+  IN_PROGRESS: { label: '처리 중', tone: 'green' },
+  CLOSED: { label: '처리 종료', tone: 'plain' },
+};
+
 export function Report({ id }: { id?: string }) {
   const { state, change } = useCitizen();
   const category = categories.find((item) => item.id === id);
+  const existingReport = id ? state.reports.find((item) => item.id === id) : undefined;
   const isFault = category?.id === 'fault';
   const isLoss = category?.id === 'loss';
   const isInquiry = category?.id === 'inquiry';
@@ -47,6 +54,44 @@ export function Report({ id }: { id?: string }) {
   const relatedKey = returnRide ? 'return:' + returnRide.id : unlock ? 'unlock:' + unlock.bike + ':' + unlock.until : undefined;
   const relatedBike = returnRide?.bike ?? unlock?.bike ?? lossRide?.bike;
   const receipt = submitted ?? (relatedKey ? state.reports.find((report) => report.relatedKey === relatedKey) : undefined);
+
+  if (existingReport && !submitted) {
+    const status = reportStatusMeta[existingReport.status ?? 'RECEIVED'];
+    const stationName = existingReport.stationId
+      ? stations.find((station) => station.id === existingReport.stationId)?.name ?? existingReport.stationId
+      : undefined;
+    return (
+      <Page title="신고 상세">
+        <Card>
+          <Chip tone={status.tone}>{status.label}</Chip>
+          <InfoRow label="접수 번호" value={existingReport.id} />
+          <InfoRow label="신고 유형" value={existingReport.label} />
+          {existingReport.bike ? <InfoRow label="자전거 번호" value={existingReport.bike} /> : null}
+          {stationName ? <InfoRow label="대여소" value={stationName} /> : null}
+          {existingReport.createdAt ? (
+            <InfoRow label="접수 시각" value={new Date(existingReport.createdAt).toLocaleString('ko-KR')} />
+          ) : null}
+        </Card>
+        <Card>
+          <TextLine kind="heading">신고 내용</TextLine>
+          <TextLine>{existingReport.content || '입력된 상세 내용이 없어요.'}</TextLine>
+        </Card>
+        <Card>
+          <TextLine kind="heading">담당자 답변</TextLine>
+          {existingReport.reply ? (
+            <>
+              <TextLine>{existingReport.reply}</TextLine>
+              {existingReport.repliedAt ? (
+                <TextLine kind="muted">{new Date(existingReport.repliedAt).toLocaleString('ko-KR')} 답변</TextLine>
+              ) : null}
+            </>
+          ) : (
+            <TextLine kind="muted">담당자가 확인 중이에요. 답변이 등록되면 이곳에서 확인할 수 있어요.</TextLine>
+          )}
+        </Card>
+      </Page>
+    );
+  }
 
   if (receipt) {
     return (
@@ -79,19 +124,42 @@ export function Report({ id }: { id?: string }) {
   }
 
   if (!contextual && !category) {
+    const myReports = [...state.reports].reverse();
     return (
       <Page title="신고하기">
         {state.ride ? <MenuRow title="반납 확인이 안 돼요" detail="현재 이용 중인 자전거의 반납 문제" icon="clock" onPress={() => open('report', 'return')} /> : null}
         {failedUnlock ? <MenuRow title="잠금 해제에 실패했어요" detail="마지막 잠금 해제 요청의 문제" icon="lock" onPress={() => open('report', 'unlock')} /> : null}
         {categories.map((item) => <MenuRow key={item.id} title={item.title} detail={item.detail} icon={item.icon} onPress={() => open('report', item.id)} />)}
-        {state.reports.length ? (
-          <Card>
-            <TextLine kind="heading">내 신고 내역 ({state.reports.length})</TextLine>
-            {state.reports.map((item) => (
-              <InfoRow key={item.id} label={item.label} value={item.id + ' · 접수 완료'} />
-            ))}
-          </Card>
-        ) : null}
+        <View style={reportStyles.historySection}>
+          <Copy accessibilityRole="header" style={reportStyles.sectionTitle}>
+            내 신고 내역{myReports.length ? ` (${myReports.length})` : ''}
+          </Copy>
+          {myReports.length ? (
+            myReports.map((item) => {
+              const status = reportStatusMeta[item.status ?? 'RECEIVED'];
+              const metaParts = [
+                item.id,
+                item.bike ? `자전거 ${item.bike}` : undefined,
+                item.reply ? '답변 완료' : '답변 대기',
+              ].filter(Boolean).join(' · ');
+              return (
+                <MenuRow
+                  key={item.id}
+                  title={item.label}
+                  detail={metaParts}
+                  value={status.label}
+                  icon="help"
+                  onPress={() => open('report', item.id)}
+                />
+              );
+            })
+          ) : (
+            <Empty
+              title="접수한 신고 내역이 없어요"
+              description="위 유형에서 신고를 접수하면 처리 상태와 담당자 답변을 여기에서 확인할 수 있어요."
+            />
+          )}
+        </View>
       </Page>
     );
   }
@@ -135,6 +203,8 @@ export function Report({ id }: { id?: string }) {
       bike: isInquiry ? undefined : (relatedBike ?? (bikeNumber || undefined)),
       stationId: selectedStation?.id,
       content: description || undefined,
+      createdAt: Date.now(),
+      status: 'RECEIVED',
     };
     change((value) => relatedKey && value.reports.some((item) => item.relatedKey === relatedKey)
       ? value
@@ -197,6 +267,8 @@ export function Report({ id }: { id?: string }) {
 }
 
 const reportStyles = StyleSheet.create({
+  historySection: { paddingTop: 8, gap: 6 },
+  sectionTitle: { ...type.label, color: color.muted, paddingBottom: 2 },
   partRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   partChip: {
     minHeight: 40,
