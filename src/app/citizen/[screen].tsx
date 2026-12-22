@@ -3,6 +3,7 @@ import { Account, AuthLogin, ChangePassword, FindLoginId, Mileage, Records, Rese
 import { Arrears, Catalog, Checkout, OwnedPasses, PaymentResult, ProductPage } from '@/features/citizen/commerce';
 import { Policy, Search, StationDetail } from '@/features/citizen/explore';
 import { Report } from '@/features/citizen/reports';
+import { FirstLoginMigration, MigrationStatus } from '@/features/citizen/migration';
 import { CardRegistration, Wallet, type CardOrigin } from '@/features/citizen/pay';
 import { Rental, Result, ReturnGuide, RideScreen, Scan, UnlockScreen } from '@/features/citizen/rental';
 import { productFor } from '@/features/citizen/city-passes';
@@ -16,6 +17,7 @@ const routes: Record<Screen, { title: string; component: React.ComponentType<{ i
   policy: { title: '이용 안내', component: Policy, public: true },
   login: { title: '로그인', component: Login, public: true },
   signup: { title: '회원가입', component: SignUpRoute, public: true },
+  'first-login': { title: '이관 회원 첫 로그인', component: FirstLoginMigration, public: true },
   'find-id': { title: '아이디 찾기', component: FindLoginId, public: true },
   'reset-password': { title: '비밀번호 재설정', component: ResetPassword, public: true },
   'change-password': { title: '비밀번호 변경', component: ChangePassword },
@@ -38,6 +40,7 @@ const routes: Record<Screen, { title: string; component: React.ComponentType<{ i
   mileage: { title: '마일리지', component: Mileage },
   arrears: { title: '미납 요금', component: Arrears },
   account: { title: '계정 설정', component: Account },
+  'migration-status': { title: '이관 진행 현황', component: MigrationStatus },
 };
 
 function dismissAfterAuth(id?: string, bike?: string) {

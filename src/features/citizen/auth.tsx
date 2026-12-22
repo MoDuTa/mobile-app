@@ -692,6 +692,19 @@ export function AuthLogin({ onComplete, onSignUp }: { onComplete?: () => void; o
         />
       </View>
 
+      <View style={authStyles.signupBanner}>
+        <View style={authStyles.signupCopy}>
+          <Copy style={authStyles.signupTitle}>기존 지역 서비스에서 오셨나요?</Copy>
+          <Copy style={authStyles.signupSub}>따릉이·타슈 등에서 이관된 회원은 첫 로그인으로 계정을 전환해 주세요.</Copy>
+        </View>
+        <Button
+          title="이관 회원 첫 로그인"
+          secondary
+          disabled={socialBusy !== null}
+          onPress={() => open('first-login')}
+        />
+      </View>
+
       <View style={authStyles.demoBox}>
         <View style={authStyles.demoHeader}>
           <Chip tone="plain">체험 계정 안내</Chip>

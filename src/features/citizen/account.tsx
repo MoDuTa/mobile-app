@@ -60,6 +60,7 @@ export function ProfileHome() {
       </View>
       <View style={profileStyles.section}>
         <Copy accessibilityRole="header" style={profileStyles.sectionTitle}>지원 및 설정</Copy>
+        <MenuRow variant="list" title="기존 서비스 이관 현황" icon="clock" onPress={() => open('migration-status')} />
         <MenuRow variant="list" title="신고하기 · 내 신고 내역" icon="help" onPress={() => open('report')} />
         <MenuRow variant="list" title="계정 설정" icon="user" onPress={() => open('account')} />
       </View>

@@ -5,8 +5,8 @@ import { productFor, type Product } from './city-passes';
 import { bikeTenant, isDemoBike } from './data';
 import { demoOveragePolicy, overageFee, payEnabled, paymentTenant, payTermsVersion, type ConfirmedCard, type Debt, type PayCard, type Payment } from './pay-model';
 
-export type Screen = 'search' | 'station' | 'policy' | 'login' | 'signup' | 'find-id' | 'reset-password' | 'change-password' | 'terms' | 'catalog' | 'product' | 'checkout' | 'payment' |
-  'passes-owned' | 'scan' | 'rental' | 'unlock' | 'ride' | 'return-guide' | 'result' | 'report' | 'records' | 'mileage' | 'arrears' | 'account' | 'pay' | 'card-register';
+export type Screen = 'search' | 'station' | 'policy' | 'login' | 'signup' | 'first-login' | 'find-id' | 'reset-password' | 'change-password' | 'terms' | 'catalog' | 'product' | 'checkout' | 'payment' |
+  'passes-owned' | 'scan' | 'rental' | 'unlock' | 'ride' | 'return-guide' | 'result' | 'report' | 'records' | 'mileage' | 'arrears' | 'account' | 'migration-status' | 'pay' | 'card-register';
 
 export function open(screen: Screen, id?: string, bike?: string) {
   router.push({ pathname: '/citizen/[screen]', params: { screen, ...(id ? { id } : {}), ...(bike ? { bike } : {}) } });
@@ -265,6 +265,41 @@ export function changeCurrentPassword(state: Demo, nextPassword: string): Demo {
     registeredAccounts: state.registeredAccounts.map((acc) =>
       acc.id === state.profile?.id ? { ...acc, password: nextPassword } : acc
     ),
+  };
+}
+
+export type MigrationSource = {
+  tenantId: string;
+  orgName: string;
+  serviceName: string;
+};
+
+export type MigrationNotice = {
+  orgName: string;
+  reason: string;
+  endedAt: string;
+  contact: string;
+  expiresAt: string;
+};
+
+export type MigrationProgressItem = {
+  organizationName: string;
+  category: 'ACCOUNT' | 'PASS' | 'RENTAL' | 'WALLET' | 'OVERALL';
+  status: 'PENDING' | 'IN_PROGRESS' | 'HELD' | 'STORED' | 'COMPLETED' | 'EXCLUDED' | 'ENDED';
+  passResult?: 'ISSUED' | 'WAITING' | 'EXPIRED' | null;
+  originalExpiresAt?: string | null;
+  reason?: string | null;
+  nextAction?: string | null;
+  contact?: string | null;
+};
+
+export function completeFirstLoginMigration(state: Demo, account: RegisteredAccount): Demo {
+  return {
+    ...state,
+    registeredAccounts: [
+      ...state.registeredAccounts.filter((item) => item.loginId.toLowerCase() !== account.loginId.toLowerCase()),
+      account,
+    ],
   };
 }
 
