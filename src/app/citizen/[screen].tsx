@@ -12,9 +12,9 @@ import { arrearsTotal, useCitizen, type Screen } from '@/features/citizen/sessio
 import { HomeButton, Page, TextLine } from '@/features/citizen/ui';
 
 const routes: Record<Screen, { title: string; component: React.ComponentType<{ id?: string; bike?: string; origin?: CardOrigin; resumePurchase?: boolean; returnBack?: boolean }>; public?: boolean }> = {
-  search: { title: '대여소 검색', component: Search, public: true },
-  station: { title: '대여소 상세', component: StationDetail, public: true },
-  policy: { title: '이용 안내', component: Policy, public: true },
+  search: { title: '대여소 검색', component: Search },
+  station: { title: '대여소 상세', component: StationDetail },
+  policy: { title: '이용 안내', component: Policy },
   login: { title: '로그인', component: Login, public: true },
   signup: { title: '회원가입', component: SignUpRoute, public: true },
   'first-login': { title: '이관 회원 첫 로그인', component: FirstLoginMigration, public: true },
@@ -22,8 +22,8 @@ const routes: Record<Screen, { title: string; component: React.ComponentType<{ i
   'reset-password': { title: '비밀번호 재설정', component: ResetPassword, public: true },
   'change-password': { title: '비밀번호 변경', component: ChangePassword },
   terms: { title: '이용 안내', component: Login, public: true },
-  catalog: { title: '도시별 서비스', component: Catalog, public: true },
-  product: { title: '이용권 상세', component: ProductPage, public: true },
+  catalog: { title: '도시별 서비스', component: Catalog },
+  product: { title: '이용권 상세', component: ProductPage },
   pay: { title: '모두타 페이', component: Wallet },
   'card-register': { title: '카드 등록', component: CardRegistration },
   checkout: { title: '결제', component: Checkout },
@@ -46,7 +46,7 @@ const routes: Record<Screen, { title: string; component: React.ComponentType<{ i
 function dismissAfterAuth(id?: string, bike?: string) {
   const product = productFor(id);
   if (!product) {
-    router.dismissTo('/profile');
+    router.dismissTo('/');
     return;
   }
   router.dismissTo({

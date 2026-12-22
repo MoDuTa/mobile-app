@@ -416,7 +416,7 @@ function PhoneVerificationBlock({
   );
 }
 
-export function AuthLogin({ onComplete, onSignUp }: { onComplete?: () => void; onSignUp?: () => void }) {
+export function AuthLogin({ onComplete, onSignUp, standalone = false }: { onComplete?: () => void; onSignUp?: () => void; standalone?: boolean }) {
   const { state, change } = useCitizen();
   const [loginId, setLoginId] = useState('');
   const [password, setPassword] = useState('');
@@ -553,6 +553,7 @@ export function AuthLogin({ onComplete, onSignUp }: { onComplete?: () => void; o
     const canSubmit = pendingSocial.phoneVerified && pendingSocial.name.trim().length >= 2 && requiredOk;
     return (
       <Page
+        standalone={standalone}
         title={`${meta.label} 계정으로 가입`}
         subtitle="처음 사용하는 소셜 계정이에요. 휴대폰 확인과 이름 입력, 필수 약관 동의 후 시작할 수 있어요."
       >
@@ -607,6 +608,7 @@ export function AuthLogin({ onComplete, onSignUp }: { onComplete?: () => void; o
 
   return (
     <Page
+      standalone={standalone}
       title="로그인"
       subtitle="하나의 계정으로 전국 공공자전거를 이용해 보세요."
     >
@@ -1020,7 +1022,7 @@ export function FindLoginId() {
           <Chip>아이디 확인</Chip>
           <InfoRow label="아이디" value={foundId} />
         </View>
-        <Button title="로그인하러 가기" onPress={() => router.dismissTo({ pathname: '/citizen/[screen]', params: { screen: 'login' } })} />
+        <Button title="로그인하러 가기" onPress={() => router.dismissTo('/')} />
         <Button title="비밀번호 재설정" secondary onPress={() => router.replace({ pathname: '/citizen/[screen]', params: { screen: 'reset-password' } })} />
       </Page>
     );
@@ -1075,7 +1077,7 @@ export function ResetPassword() {
   if (done) {
     return (
       <Page title="비밀번호 재설정 완료" subtitle="입력한 정보가 일치하면 새 비밀번호가 적용돼요.">
-        <Button title="로그인하러 가기" onPress={() => router.dismissTo({ pathname: '/citizen/[screen]', params: { screen: 'login' } })} />
+        <Button title="로그인하러 가기" onPress={() => router.dismissTo('/')} />
       </Page>
     );
   }

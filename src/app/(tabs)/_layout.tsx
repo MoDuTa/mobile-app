@@ -2,6 +2,8 @@ import { Tabs } from 'expo-router';
 import { PlatformPressable } from 'expo-router/react-navigation';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AuthLogin } from '@/features/citizen/auth';
+import { open, useCitizen } from '@/features/citizen/session';
 import { font } from '@/features/citizen/typography';
 import { color, Copy, Icon, type IconName } from '@/features/citizen/ui';
 
@@ -14,7 +16,16 @@ const tabs: { name: string; title: string; glyph: IconName }[] = [
 export default function TabsLayout() {
   const { bottom } = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
+  const { state, ready } = useCitizen();
   const height = 62 + bottom + Math.max(0, fontScale - 1) * 18;
+
+  if (!ready) {
+    return <View style={styles.loading} />;
+  }
+
+  if (!state.member || !state.consent) {
+    return <AuthLogin standalone onSignUp={() => open('signup')} />;
+  }
 
   return (
     <Tabs screenOptions={{
@@ -51,6 +62,7 @@ export default function TabsLayout() {
 }
 
 const styles = StyleSheet.create({
+  loading: { flex: 1, backgroundColor: color.bg },
   tabBar: { backgroundColor: color.white, borderTopColor: color.line },
   iconSlot: { width: 48, height: 28 },
   iconPill: { width: 48, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },

@@ -152,7 +152,7 @@ export function Account() {
           secondary
           onPress={() => {
             change((value) => signOutMember(value));
-            router.dismissTo('/profile');
+            router.dismissTo('/');
           }}
         />
       </Card>
@@ -187,7 +187,7 @@ export function Account() {
         <Button title={confirm ? '삭제 확인' : '현재 계정 및 정보 삭제'} disabled={blocked} danger={confirm} secondary={!confirm} onPress={() => {
           if (!confirm) { setConfirm(true); return; }
           change((value) => deleteCurrentMember(value));
-          router.dismissTo('/profile');
+          router.dismissTo('/');
         }} />
       </Card>
     </Page>

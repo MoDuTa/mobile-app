@@ -210,7 +210,7 @@ export function FirstLoginMigration() {
         footer={
           <Button
             title="로그인하러 가기"
-            onPress={() => router.dismissTo({ pathname: '/citizen/[screen]', params: { screen: 'login' } })}
+            onPress={() => router.dismissTo('/')}
           />
         }
       >
