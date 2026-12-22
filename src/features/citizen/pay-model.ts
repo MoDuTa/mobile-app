@@ -1,11 +1,12 @@
 import { productFor } from './city-passes';
 import { bikeTenant } from './data';
 
-export const demoCards = [
-  { id: 'demo-card-1', issuer: '모두타 체험카드 A', last4: '1024' },
-  { id: 'demo-card-2', issuer: '모두타 체험카드 B', last4: '3680' },
-  { id: 'demo-card-3', issuer: '모두타 체험카드 C', last4: '7042' },
-] as const;
+export type MockCardMode = 'APPROVE' | 'DECLINE';
+
+export const mockCardLabels: Record<MockCardMode, string> = {
+  APPROVE: '모의 결제 (승인)',
+  DECLINE: '모의 결제 (거절)',
+};
 
 export type PayCard = { id: string; issuer: string; last4: string };
 export type ConfirmedCard = { card: PayCard; termsVersion: string; confirmedAt: number };
@@ -22,6 +23,7 @@ export type Payment = {
   created: number;
   status: 'pending' | 'approving' | 'paid' | 'failed' | 'canceled' | 'expired' | 'refunded';
   card?: PayCard;
+  mockCard?: MockCardMode;
   resolveAt?: number;
   fulfillAt?: number;
   fulfilled?: boolean;
@@ -69,7 +71,7 @@ export const paymentStatusLabels: Record<Payment['status'], string> = {
 };
 
 export function paymentName(payment: Payment) {
-  if (payment.kind === 'overage') return '초과 요금 자동 결제';
+  if (payment.kind === 'overage') return '초과 요금 청구';
   if (payment.kind === 'arrears') return '미납 요금 결제';
   return productFor(payment.productId)?.name ?? '이용권 주문';
 }

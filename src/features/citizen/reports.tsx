@@ -5,17 +5,25 @@ import { bikeTenant, isDemoBike, stations } from './data';
 import { open, useCitizen, useClock, type DemoReport } from './session';
 import { Button, Card, Chip, Field, InfoRow, MenuRow, Page, TextLine, type IconName } from './ui';
 
+// Report spec (API-RPT-01): BREAKDOWN(BRAKE/PEDAL/LOCK), LOSS(분실·도난), INQUIRY(기타 문의)
 const categories = [
   { id: 'fault', title: '자전거 고장', detail: '브레이크, 페달, 잠금장치 등', icon: 'bike' },
-  { id: 'loss', title: '자전거 분실', detail: '빌린 자전거의 위치를 찾을 수 없어요.', icon: 'search' },
-  { id: 'theft', title: '자전거 도난', detail: '도난이 의심되거나 확인됐어요.', icon: 'lock' },
+  { id: 'loss', title: '자전거 분실·도난', detail: '빌린 자전거의 위치를 찾을 수 없거나 도난이 의심돼요.', icon: 'lock' },
+  { id: 'inquiry', title: '기타 문의', detail: '이용·요금·서비스 관련 일반 문의', icon: 'help' },
 ] as const satisfies readonly { id: string; title: string; detail: string; icon: IconName }[];
+
+const faultSubTypes = [
+  { id: 'BRAKE', label: '브레이크' },
+  { id: 'PEDAL', label: '페달' },
+  { id: 'LOCK', label: '잠금장치' },
+] as const;
 
 export function Report({ id }: { id?: string }) {
   const { state, change } = useCitizen();
   const category = categories.find((item) => item.id === id);
   const [content, setContent] = useState('');
   const [bike, setBike] = useState('');
+  const [faultPart, setFaultPart] = useState<(typeof faultSubTypes)[number]['id']>();
   const [stationId, setStationId] = useState<string>();
   const [showStations, setShowStations] = useState(false);
   const [error, setError] = useState('');
@@ -70,10 +78,20 @@ export function Report({ id }: { id?: string }) {
         {state.ride ? <MenuRow title="반납 확인이 안 돼요" detail="현재 이용 중인 자전거의 반납 문제" icon="clock" onPress={() => open('report', 'return')} /> : null}
         {failedUnlock ? <MenuRow title="잠금 해제에 실패했어요" detail="마지막 잠금 해제 요청의 문제" icon="lock" onPress={() => open('report', 'unlock')} /> : null}
         {categories.map((item) => <MenuRow key={item.id} title={item.title} detail={item.detail} icon={item.icon} onPress={() => open('report', item.id)} />)}
+        {state.reports.length ? (
+          <Card>
+            <TextLine kind="heading">내 신고 내역 ({state.reports.length})</TextLine>
+            {state.reports.map((item) => (
+              <InfoRow key={item.id} label={item.label} value={item.id + ' · 접수 완료'} />
+            ))}
+          </Card>
+        ) : null}
       </Page>
     );
   }
 
+  const isFault = category?.id === 'fault';
+  const faultPartLabel = faultSubTypes.find((p) => p.id === faultPart)?.label;
   const label = isReturn ? '반납 확인 실패' : isUnlock ? '잠금 해제 실패' : category?.title ?? '';
   const selectedStation = stations.find((station) => station.id === stationId);
   const availableStations = stations.filter((station) => station.tenant === bikeTenant).slice(0, 20);
@@ -84,6 +102,10 @@ export function Report({ id }: { id?: string }) {
     if (isReturn && !selectedStation) {
       setError('대여소를 선택해 주세요.');
       setShowStations(true);
+      return;
+    }
+    if (isFault && !faultPart) {
+      setError('고장 부위(브레이크, 페달, 잠금장치)를 선택해 주세요.');
       return;
     }
     if (!contextual && bikeNumber && !isDemoBike(bikeNumber)) {
@@ -98,7 +120,7 @@ export function Report({ id }: { id?: string }) {
     submitting.current = true;
     const report: DemoReport = {
       id: 'R-' + Date.now().toString(36).toUpperCase(),
-      label,
+      label: isFault && faultPartLabel ? `${label} (${faultPartLabel})` : label,
       relatedKey,
       bike: relatedBike ?? (bikeNumber || undefined),
       stationId: selectedStation?.id,
@@ -129,6 +151,19 @@ export function Report({ id }: { id?: string }) {
       </> : !contextual ? (
         <Field label="자전거 번호 (선택)" placeholder="예: 012345" keyboardType="number-pad" maxLength={6}
           value={bike} onChangeText={(value) => { setBike(value); setError(''); }} />
+      ) : null}
+      {isFault ? (
+        <Card>
+          <TextLine kind="heading">고장 부위 선택 (필수)</TextLine>
+          {faultSubTypes.map((part) => (
+            <Button
+              key={part.id}
+              title={(faultPart === part.id ? '✓ ' : '') + part.label}
+              secondary
+              onPress={() => { setFaultPart(part.id); setError(''); }}
+            />
+          ))}
+        </Card>
       ) : null}
       <Field label={contextual ? '신고 내용 (선택)' : '신고 내용 (필수)'} placeholder="어떤 문제가 있었는지 알려 주세요."
         multiline maxLength={500} value={content} onChangeText={(value) => { setContent(value); setError(''); }} />

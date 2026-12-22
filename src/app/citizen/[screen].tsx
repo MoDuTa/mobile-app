@@ -1,27 +1,27 @@
 import { Redirect, Stack, router, useLocalSearchParams } from 'expo-router';
-import { Account, AuthLogin, Mileage, Records, SignUp } from '@/features/citizen/account';
+import { Account, AuthLogin, ChangePassword, FindLoginId, Mileage, Records, ResetPassword, SignUp } from '@/features/citizen/account';
 import { Arrears, Catalog, Checkout, OwnedPasses, PaymentResult, ProductPage } from '@/features/citizen/commerce';
 import { Policy, Search, StationDetail } from '@/features/citizen/explore';
 import { Report } from '@/features/citizen/reports';
-import { CardRegistration, Wallet, type CardOrigin } from '@/features/citizen/pay';
 import { Rental, Result, ReturnGuide, RideScreen, Scan, UnlockScreen } from '@/features/citizen/rental';
 import { productFor } from '@/features/citizen/city-passes';
 import { bikeTenant, isDemoBike } from '@/features/citizen/data';
 import { arrearsTotal, useCitizen, type Screen } from '@/features/citizen/session';
 import { HomeButton, Page, TextLine } from '@/features/citizen/ui';
 
-const routes: Record<Screen, { title: string; component: React.ComponentType<{ id?: string; bike?: string; origin?: CardOrigin; resumePurchase?: boolean; returnBack?: boolean }>; public?: boolean }> = {
+const routes: Record<Screen, { title: string; component: React.ComponentType<{ id?: string; bike?: string; resumePurchase?: boolean; returnBack?: boolean }>; public?: boolean }> = {
   search: { title: '대여소 검색', component: Search, public: true },
   station: { title: '대여소 상세', component: StationDetail, public: true },
   policy: { title: '이용 안내', component: Policy, public: true },
   login: { title: '로그인', component: Login, public: true },
   signup: { title: '회원가입', component: SignUpRoute, public: true },
+  'find-id': { title: '아이디 찾기', component: FindLoginId, public: true },
+  'reset-password': { title: '비밀번호 재설정', component: ResetPassword, public: true },
+  'change-password': { title: '비밀번호 변경', component: ChangePassword },
   terms: { title: '이용 안내', component: Login, public: true },
   catalog: { title: '도시별 서비스', component: Catalog, public: true },
   product: { title: '이용권 상세', component: ProductPage, public: true },
-  pay: { title: '모두타 페이', component: Wallet },
-  'card-register': { title: '카드 등록', component: CardRegistration },
-  checkout: { title: '결제', component: Checkout },
+  checkout: { title: '결제 확인', component: Checkout },
   payment: { title: '결제 결과', component: PaymentResult },
   'passes-owned': { title: '내 이용권', component: OwnedPasses },
   scan: { title: '자전거 대여', component: Scan, public: true },
@@ -73,10 +73,9 @@ function SignUpRoute({ id, bike, returnBack }: { id?: string; bike?: string; ret
 }
 
 export default function CitizenRoute() {
-  const { screen, id, bike, origin, resumePurchase, returnBack } = useLocalSearchParams<{
-    screen: string; id?: string; bike?: string; origin?: string; resumePurchase?: string; returnBack?: string;
+  const { screen, id, bike, resumePurchase, returnBack } = useLocalSearchParams<{
+    screen: string; id?: string; bike?: string; resumePurchase?: string; returnBack?: string;
   }>();
-  const cardOrigin = origin === 'product' || origin === 'checkout' || origin === 'rental' || origin === 'arrears' ? origin : 'pay';
   const session = useCitizen();
   const route = Object.prototype.hasOwnProperty.call(routes, screen) ? routes[screen as Screen] : undefined;
   if (!route) return <Page title="화면을 찾을 수 없어요"><HomeButton /></Page>;
@@ -93,7 +92,7 @@ export default function CitizenRoute() {
       <Stack.Screen options={{ title }} />
       {!session.ready ? <Page title="이용 정보를 불러오는 중"><TextLine kind="muted">잠시만 기다려 주세요.</TextLine></Page> :
         needsLogin ? <AuthLogin onSignUp={() => router.push({ pathname: '/citizen/[screen]', params: { screen: 'signup', returnBack: '1' } })} /> :
-        <Component key={screen + ':' + (id ?? '')} id={id} bike={isDemoBike(bike) ? bike : undefined} origin={cardOrigin} resumePurchase={resumePurchase === '1'} returnBack={returnBack === '1'} />}
+        <Component key={screen + ':' + (id ?? '')} id={id} bike={isDemoBike(bike) ? bike : undefined} resumePurchase={resumePurchase === '1'} returnBack={returnBack === '1'} />}
     </>
   );
 }

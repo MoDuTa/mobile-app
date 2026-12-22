@@ -3,11 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, TouchableOpacity, View } from 'react-native';
 import { cityServiceFor, cityServices, productFor, products, productUsage } from './city-passes';
 import { bikeTenant } from './data';
-import { beginPayment, openCardRegistration, PaymentCardPicker } from './pay';
-import { cardLabel, payEnabled, paymentName, paymentStatusLabels, paymentTenant, paymentTitles } from './pay-model';
+import { beginPayment } from './pay';
+import { mockCardLabels, payEnabled, paymentName, paymentStatusLabels, paymentTenant, paymentTitles } from './pay-model';
 import { BrandChip, BrandEmblem, brandForTenant } from './regional-brands';
 import { type } from './typography';
-import { approveOrder, arrearsTotal, availableMileage, cancelOrder, open, ownedPassStatus, passProduct, refundable, refundPass, resumeRental, selectedCard, setOrderMileage, settle, useCitizen, useClock } from './session';
+import { approveOrder, arrearsTotal, availableMileage, cancelOrder, open, ownedPassStatus, passProduct, refundable, refundPass, resumeRental, setOrderMileage, settle, useCitizen, useClock } from './session';
 import { Button, Card, Chip, color, Copy, Empty, Field, Icon, InfoRow, MenuRow, Page, TextLine, won } from './ui';
 
 const serviceFilters = [
@@ -83,7 +83,7 @@ export function Catalog({ id, bike }: { id?: string; bike?: string }) {
       </View>
       {service.source ? <Link href={service.source} style={styles.sourceLink}>운영사 공식 안내</Link> : null}
       {options.length ? <>
-        <TextLine kind="muted">{canPay ? '모두타 페이로 이용권 결제를 체험할 수 있어요.' : '이용권 구매 방법은 운영사 공식 안내에서 확인할 수 있어요.'}</TextLine>
+        <TextLine kind="muted">{canPay ? '보유 마일리지와 모의 결제로 이용권을 구매할 수 있어요.' : '이용권 구매 방법은 운영사 공식 안내에서 확인할 수 있어요.'}</TextLine>
         {sections.filter((section) => section.options.length).map((section) => (
           <View key={section.title} style={styles.list}>
             <TextLine kind="heading">{section.title}</TextLine>
@@ -157,29 +157,24 @@ export function ProductPage({ id, bike, resumePurchase }: { id?: string; bike?: 
 export function Checkout({ id, bike }: { id?: string; bike?: string }) {
   const { state, change } = useCitizen();
   const payment = state.payments.find((item) => item.id === id);
-  const [failure, setFailure] = useState(false);
-  const [showSimulation, setShowSimulation] = useState(false);
-  const [cardId, setCardId] = useState<string>();
   if (!payment) return <Page title="결제 정보를 찾을 수 없어요" />;
   if (payment.status !== 'pending') return <PaymentResult id={id} bike={bike} />;
 
-  const card = selectedCard(state, cardId);
   const available = availableMileage(state);
   const max = Math.min(available, payment.amount);
   const amount = payment.amount - payment.points;
   const service = cityServiceFor(paymentTenant(payment));
-  const addCard = () => openCardRegistration('checkout', payment.id, bike);
   const pointsUnavailable = payment.points > available;
   const canRemovePoints = payment.points === max && max > 0;
   const pointsActionDisabled = max === 0 && payment.points === 0;
 
   function submit(cancel: boolean) {
     if (!payment) return;
-    if (!cancel && (!card || pointsUnavailable)) return;
+    if (!cancel && pointsUnavailable) return;
     const now = Date.now();
     change((value) => {
       if (cancel) return cancelOrder(value, payment.id);
-      return card ? approveOrder(value, payment.id, card.id, failure, now) : value;
+      return approveOrder(value, payment.id, 'APPROVE', now);
     });
     router.replace({ pathname: '/citizen/[screen]', params: { screen: 'payment', id: payment.id, bike } });
   }
@@ -192,8 +187,8 @@ export function Checkout({ id, bike }: { id?: string; bike?: string }) {
             <Copy style={styles.checkoutTotalLabel}>최종 결제 금액</Copy>
             <Copy style={styles.checkoutTotalValue}>{won(amount)}</Copy>
           </View>
-          <Button title={!card ? '카드 등록' : amount === 0 ? '마일리지로 결제' : won(amount) + ' 결제'}
-            disabled={!!card && pointsUnavailable} onPress={card ? () => submit(false) : addCard} />
+          <Button title={amount === 0 ? '마일리지로 결제' : won(amount) + ' 모의 결제'}
+            disabled={pointsUnavailable} onPress={() => submit(false)} />
           <TouchableOpacity accessibilityRole="button" style={[styles.checkoutAction, styles.checkoutCancel]} onPress={() => submit(true)}>
             <Copy style={styles.checkoutSubtle}>결제 취소</Copy>
           </TouchableOpacity>
@@ -203,17 +198,13 @@ export function Checkout({ id, bike }: { id?: string; bike?: string }) {
         <TextLine kind="heading">{paymentName(payment)}</TextLine>
         {service ? <TextLine kind="muted">{service.city + ' · ' + service.name}</TextLine> : null}
         <InfoRow label="상품 금액" value={won(payment.amount)} />
-        <TextLine kind="muted">체험 결제이며 실제로 청구되지 않아요.</TextLine>
+        <TextLine kind="muted">모의 결제 시뮬레이터로 처리되며 실제로 청구되지 않아요.</TextLine>
       </View>
-      {card ? (
-        <PaymentCardPicker layout="section" title="결제 카드" card={card} onSelect={setCardId} onAdd={addCard}
-          description={amount === 0 ? '카드 청구액은 0원이에요.' : undefined} />
-      ) : (
-        <View style={styles.checkoutSection}>
-          <TextLine kind="heading">결제 카드</TextLine>
-          <TextLine kind="muted">카드를 등록한 뒤 이 주문으로 돌아올 수 있어요.</TextLine>
-        </View>
-      )}
+      <View style={styles.checkoutSection}>
+        <TextLine kind="heading">결제 수단</TextLine>
+        <InfoRow label="결제 방식" value={amount === 0 ? '전액 마일리지' : mockCardLabels.APPROVE} />
+        <TextLine kind="muted">{amount === 0 ? '카드 결제액은 0원이에요.' : '카드 등록 없이 모의 결제로 즉시 승인됩니다.'}</TextLine>
+      </View>
       <View style={styles.checkoutSection}>
         <TextLine kind="heading">마일리지</TextLine>
         <InfoRow label="보유 마일리지" value={available.toLocaleString('ko-KR') + 'P'} />
@@ -229,17 +220,6 @@ export function Checkout({ id, bike }: { id?: string; bike?: string }) {
           </Copy>
         </TouchableOpacity>
       </View>
-      {amount > 0 ? (
-        <View>
-          <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: showSimulation }} style={styles.checkoutAction}
-            onPress={() => setShowSimulation((visible) => !visible)}>
-            <Copy style={styles.checkoutSubtle}>{failure ? '체험 설정 · 승인 실패 선택됨' : '체험 설정'}</Copy>
-          </TouchableOpacity>
-          {showSimulation ? (
-            <Button secondary title={failure ? '승인 성공으로 변경' : '카드 승인 실패 체험'} onPress={() => setFailure((enabled) => !enabled)} />
-          ) : null}
-        </View>
-      ) : null}
     </Page>
   );
 }
@@ -257,12 +237,12 @@ export function PaymentResult({ id, bike }: { id?: string; bike?: string }) {
   const returnBike = paid && fulfilled && (product?.tenant === bikeTenant || arrearsCleared) ? bike : undefined;
   const processing = payment.status === 'approving' || (paid && !fulfilled);
   return (
-    <Page title={paymentTitles[payment.status]} subtitle="모두타 페이 · 체험 결제">
+    <Page title={paymentTitles[payment.status]} subtitle="모의 결제">
       <Card>
         <View style={styles.resultIcon}><Icon name={paid || refunded ? 'check' : 'clock'} size={28} /></View>
         <TextLine kind="heading">{paymentName(payment)}</TextLine>
         {service ? <InfoRow label="자전거 서비스" value={service.city + ' · ' + service.name} /> : null}
-        {payment.card ? <InfoRow label="결제 카드" value={cardLabel(payment.card)} /> : null}
+        {payment.mockCard ? <InfoRow label="결제 방식" value={mockCardLabels[payment.mockCard]} /> : null}
         <InfoRow label={refunded ? '카드 결제 취소' : paid ? '카드 결제 금액' : '카드 결제 요청액'} value={won(payment.amount - payment.points)} />
         {payment.points || refunded ? <InfoRow label={refunded ? '반환 마일리지' : '사용 마일리지'} value={payment.points.toLocaleString('ko-KR') + 'P'} /> : null}
         <InfoRow label="결제 상태" value={paymentStatusLabels[payment.status]} />

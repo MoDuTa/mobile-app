@@ -5,10 +5,9 @@ import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { bikeTenant, isDemoBike, tenantFor } from './data';
 import { useStationFeed } from './station-feed';
 import { type } from './typography';
-import { openCardRegistration, PaymentCardPicker } from './pay';
-import { cardLabel, demoOveragePolicy, overageFee } from './pay-model';
+import { demoOveragePolicy, overageFee } from './pay-model';
 import { formatRideTime, rideTiming } from './ride-time';
-import { arrearsTotal, finishRide, open, passProduct, requestRental, selectedCard, tripFeeStatus, tripPayment, usableForBike, useCitizen, useClock } from './session';
+import { arrearsTotal, finishRide, open, passProduct, requestRental, tripFeeStatus, usableForBike, useCitizen, useClock } from './session';
 import { Button, Card, Chip, color, Copy, Empty, Field, HomeButton, Icon, InfoRow, MenuRow, Page, TextLine, won } from './ui';
 
 export function Scan() {
@@ -70,8 +69,6 @@ export function Scan() {
 export function Rental({ id }: { id?: string }) {
   const { state, change } = useCitizen();
   const [passId, selectPass] = useState<string>();
-  const [cardId, selectCard] = useState<string>();
-  const card = selectedCard(state, cardId);
   const due = arrearsTotal(state);
   const [showSimulation, setShowSimulation] = useState(false);
   const [outcome, setOutcome] = useState<'success' | 'failure' | 'timeout'>('success');
@@ -103,16 +100,20 @@ export function Rental({ id }: { id?: string }) {
               style={[styles.segmentItem, mode === outcome && styles.segmentActive]}><Copy style={styles.segmentText}>{['성공', '실패', '시간 초과'][index]}</Copy></Pressable>)}
           </View> : null}
         </Card>}
-      {!due && pass ? <PaymentCardPicker title="초과 요금 결제 카드" card={card} onSelect={selectCard}
-        onAdd={() => openCardRegistration('rental', id)}
-        description={'기본 시간을 넘기면 ' + demoOveragePolicy.intervalMinutes + '분마다 ' + won(demoOveragePolicy.rate) + '씩 결제돼요.'} /> : null}
-      <Button title={due ? '미납 요금 보기' : !pass ? '이용권 보기' : '잠금 해제 요청'} icon="lock" disabled={!due && !!pass && !card}
+      {!due && pass ? (
+        <Card>
+          <TextLine kind="heading">초과 요금 안내</TextLine>
+          <TextLine kind="muted">
+            {'기본 시간을 넘기면 ' + demoOveragePolicy.intervalMinutes + '분마다 ' + won(demoOveragePolicy.rate) + '의 초과 요금이 미납 요금으로 등록돼요.'}
+          </TextLine>
+        </Card>
+      ) : null}
+      <Button title={due ? '미납 요금 보기' : !pass ? '이용권 보기' : '잠금 해제 요청'} icon="lock"
         onPress={() => {
           if (due) { open('arrears', undefined, id); return; }
           if (!pass) { open('catalog', bikeTenant, id); return; }
-          if (!card) return;
           const now = Date.now();
-          change((value) => requestRental(value, id, pass.id, card.id, outcome, now));
+          change((value) => requestRental(value, id, pass.id, outcome, now));
           open('unlock');
         }} />
     </Page>
@@ -169,7 +170,6 @@ export function RideScreen() {
       <Card>
         <InfoRow label="이용 시작" value={new Date(ride.started).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} />
         <InfoRow label="예상 초과 요금" value={won(overageFee(ride.minutes, elapsedMs, ride.policy))} />
-        {ride.billing ? <InfoRow label="초과 요금 결제 카드" value={cardLabel(ride.billing.card)} /> : null}
         <TextLine kind="muted">같은 서비스의 등록 대여소라면 언제든 반납할 수 있어요.</TextLine>
       </Card>
       <Button title={ride.temp ? '임시잠금 해제' : '반납 방법'} icon={ride.temp ? 'lock' : 'pin'} onPress={() => {
@@ -194,9 +194,9 @@ export function ReturnGuide() {
   const ride = state.ride;
   if (!ride) return <Result />;
 
-  function lockAtStation(now: number, overage = false, failure = false) {
+  function lockAtStation(now: number, overage = false) {
     if (!ride || !selectedStation) return;
-    change((value) => finishRide(value, ride.id, selectedStation.name, now, { overage, failure }));
+    change((value) => finishRide(value, ride.id, selectedStation.name, now, { overage }));
     router.replace({ pathname: '/citizen/[screen]', params: { screen: 'result', id: ride.id } });
   }
 
@@ -224,8 +224,7 @@ export function ReturnGuide() {
           }} />
         )) : null}
         <Button title="선택한 대여소에서 잠금" disabled={ride.temp || !selectedStation} onPress={() => lockAtStation(Date.now())} />
-        <Button title="초과 요금 결제 체험" disabled={ride.temp || !selectedStation || !ride.billing} secondary onPress={() => lockAtStation(Date.now(), true)} />
-        <Button title="초과 요금 결제 실패 체험" disabled={ride.temp || !selectedStation || !ride.billing} secondary onPress={() => lockAtStation(Date.now(), true, true)} />
+        <Button title="초과 요금 발생 체험 (미납 등록)" disabled={ride.temp || !selectedStation} secondary onPress={() => lockAtStation(Date.now(), true)} />
         <Button title="대여소 밖에서 잠금" secondary onPress={() => {
           change((value) => ({ ...value, ride: value.ride && { ...value.ride, temp: true } }));
           router.back();
@@ -240,9 +239,8 @@ export function Result({ id }: { id?: string }) {
   const trip = id ? state.trips.find((item) => item.id === id) : state.trips[0];
   if (!trip) return <Page title="이용 결과를 찾을 수 없어요"><HomeButton /></Page>;
   const feeStatus = tripFeeStatus(state, trip);
-  const payment = tripPayment(state, trip);
   const feeTitle = {
-    none: '추가 결제 없음', processing: '초과 요금 결제 확인 중', paid: '초과 요금 결제 완료', due: '미납 요금 발생',
+    none: '추가 결제 없음', processing: '초과 요금 확인 중', paid: '초과 요금 납부 완료', due: '미납 요금 발생',
     unknown: '이전 이용의 초과 요금',
   }[feeStatus];
   return (
@@ -253,8 +251,6 @@ export function Result({ id }: { id?: string }) {
           <TextLine kind="amount">{won(trip.fee)}</TextLine>
           <InfoRow label="자전거 서비스" value="서울특별시 · 따릉이" />
         </> : null}
-        {payment?.card ? <InfoRow label="결제 카드" value={cardLabel(payment.card)} /> : null}
-        {feeStatus === 'processing' ? <TextLine kind="muted">결제 결과가 확인되면 이용 내역에 반영돼요.</TextLine> : null}
         {feeStatus === 'due' ? <Button title="미납 요금 결제" onPress={() => open('arrears')} /> : null}
       </Card>
       <Card>
