@@ -113,22 +113,11 @@ export function Records() {
 }
 
 type MileagePeriodFilter = 'ALL' | '7D' | '30D';
-type MileageTypeFilter = 'ALL' | MileageEntryType;
 
 const mileagePeriodOptions: readonly { value: MileagePeriodFilter; label: string }[] = [
   { value: 'ALL', label: '전체 기간' },
   { value: '7D', label: '최근 7일' },
   { value: '30D', label: '최근 30일' },
-];
-
-const mileageTypeOptions: readonly { value: MileageTypeFilter; label: string }[] = [
-  { value: 'ALL', label: '전체' },
-  { value: 'EARN', label: '적립' },
-  { value: 'USE', label: '사용' },
-  { value: 'REFUND_RESTORE', label: '환불 복구' },
-  { value: 'MIGRATE', label: '이관' },
-  { value: 'MIGRATE_ADJUST', label: '이관 정정' },
-  { value: 'EXPIRE', label: '소멸' },
 ];
 
 const mileageEntryTypeLabels: Record<MileageEntryType, string> = {
@@ -167,18 +156,16 @@ function formatSignedPoints(amount: number) {
 export function Mileage() {
   const { state } = useCitizen();
   const [period, setPeriod] = useState<MileagePeriodFilter>('ALL');
-  const [typeFilter, setTypeFilter] = useState<MileageTypeFilter>('ALL');
   const [now] = useState(() => Date.now());
   const summary = mileageAccountSummary(state, now);
   const cutoff = period === '7D' ? now - 7 * 86_400_000 : period === '30D' ? now - 30 * 86_400_000 : 0;
 
   const entries = state.mileageEntries
     .filter((entry) => entry.amount !== 0)
-    .filter((entry) => (typeFilter === 'ALL' ? true : entry.entryType === typeFilter))
     .filter((entry) => (cutoff ? entry.occurredAt >= cutoff : true))
     .sort((a, b) => b.occurredAt - a.occurredAt);
 
-  const showDemoStarting = typeFilter === 'ALL' && period === 'ALL';
+  const showDemoStarting = period === 'ALL';
 
   return (
     <Page title="마일리지">
@@ -208,41 +195,22 @@ export function Mileage() {
 
       <Card>
         <TextLine kind="heading">마일리지 내역</TextLine>
-        <View style={accountStyles.filterGroup}>
-          <View style={accountStyles.filterRow}>
-            {mileagePeriodOptions.map((item) => {
-              const active = period === item.value;
-              return (
-                <TouchableOpacity
-                  key={item.value}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  activeOpacity={0.75}
-                  style={[accountStyles.filterPill, active && accountStyles.filterPillActive]}
-                  onPress={() => setPeriod(item.value)}
-                >
-                  <Copy style={[accountStyles.filterPillText, active && accountStyles.filterPillTextActive]}>{item.label}</Copy>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-          <View style={accountStyles.filterRow}>
-            {mileageTypeOptions.map((item) => {
-              const active = typeFilter === item.value;
-              return (
-                <TouchableOpacity
-                  key={item.value}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  activeOpacity={0.75}
-                  style={[accountStyles.filterPill, active && accountStyles.filterPillActive]}
-                  onPress={() => setTypeFilter(item.value)}
-                >
-                  <Copy style={[accountStyles.filterPillText, active && accountStyles.filterPillTextActive]}>{item.label}</Copy>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+        <View style={accountStyles.filterRow}>
+          {mileagePeriodOptions.map((item) => {
+            const active = period === item.value;
+            return (
+              <TouchableOpacity
+                key={item.value}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                activeOpacity={0.75}
+                style={[accountStyles.filterPill, active && accountStyles.filterPillActive]}
+                onPress={() => setPeriod(item.value)}
+              >
+                <Copy style={[accountStyles.filterPillText, active && accountStyles.filterPillTextActive]}>{item.label}</Copy>
+              </TouchableOpacity>
+            );
+          })}
         </View>
       </Card>
 
@@ -255,7 +223,7 @@ export function Mileage() {
           <InfoRow label={mileageEntryTitle(entry)} value={formatSignedPoints(entry.amount)} />
         </Card>
       )) : !showDemoStarting ? (
-        <Empty title="조건에 맞는 마일리지 내역이 없어요" description="다른 기간이나 구분을 선택해 확인해 보세요." />
+        <Empty title="선택한 기간에 마일리지 내역이 없어요" description="다른 기간을 선택해 확인해 보세요." />
       ) : null}
 
       {showDemoStarting ? (
@@ -389,7 +357,6 @@ export function Account() {
 const accountStyles = StyleSheet.create({
   toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   toggleCopy: { flex: 1, minWidth: 0, gap: 3 },
-  filterGroup: { gap: 8 },
   filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   filterPill: { paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: color.line, backgroundColor: color.white },
   filterPillActive: { backgroundColor: color.accent, borderColor: color.accent },
