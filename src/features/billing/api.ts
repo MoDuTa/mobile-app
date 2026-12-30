@@ -1,20 +1,29 @@
 import { apiRequest, apiRequestEnvelope, apiRequestWithPage } from '@/lib/api/client';
-import { isApiConfigured } from '@/lib/api/config';
+import { createUuid, isApiConfigured } from '@/lib/api/config';
 import { ApiError } from '@/lib/api/errors';
 import { isValidTenantCode } from '@/features/report/tenants';
 import type {
+  ApprovePaymentResponse,
   ArrearsItem,
   ArrearsSummary,
+  BillingPaymentResult,
+  BillingPaymentResultQuery,
+  CancelPaymentResponse,
+  CreateArrearsPaymentResponse,
+  CreatePassOrderResponse,
   ListMyArrearsParams,
   ListMyArrearsResponse,
   ListMyPassesParams,
   ListMyPassesResponse,
   ListMyPaymentsParams,
   ListMyPaymentsResponse,
+  MockCardType,
   MyPassItem,
   MyPaymentHistoryItem,
   MyPaymentStatusDetail,
+  PurchaseEligibility,
   RentalChargeItem,
+  RequestPassRefundResponse,
   TenantPassGuide,
 } from './types';
 
@@ -190,6 +199,207 @@ export async function getMyPaymentStatus(paymentId: string): Promise<MyPaymentSt
   const encoded = encodeURIComponent(trimmed);
   return apiRequest<MyPaymentStatusDetail>(`/me/payment/payments/${encoded}`, {
     method: 'GET',
+    auth: true,
+  });
+}
+
+export function createBillingIdempotencyKey(): string {
+  return createUuid();
+}
+
+/**
+ * API-BIL-01 · GET /api/me/billing/purchase-eligibility
+ * 이용권 구매 가능 여부 확인 (일반 세션)
+ */
+export async function checkPurchaseEligibility(
+  tenantId: string,
+  productId: string,
+): Promise<PurchaseEligibility> {
+  if (!isValidTenantCode(tenantId)) {
+    throw new ApiError({
+      status: 400,
+      code: 'BIL_INVALID_INPUT',
+      message: '지자체 번호 형식이 올바르지 않습니다.',
+    });
+  }
+  const trimmedProduct = productId.trim();
+  if (!trimmedProduct) {
+    throw new ApiError({
+      status: 400,
+      code: 'BIL_INVALID_INPUT',
+      message: '상품 번호가 필요합니다.',
+    });
+  }
+  const qs = buildQuery({ tenantId, productId: trimmedProduct });
+  return apiRequest<PurchaseEligibility>(`/me/billing/purchase-eligibility${qs}`, {
+    method: 'GET',
+    auth: true,
+  });
+}
+
+/**
+ * API-BIL-02 · POST /api/me/billing/orders
+ * 이용권 구매 요청 (일반 세션, Idempotency-Key 필수)
+ */
+export async function createPassOrder(params: {
+  tenantId: string;
+  productId: string;
+  confirmedChangeSeq: number;
+  idempotencyKey: string;
+}): Promise<CreatePassOrderResponse> {
+  if (!isValidTenantCode(params.tenantId)) {
+    throw new ApiError({
+      status: 400,
+      code: 'BIL_INVALID_INPUT',
+      message: '지자체 번호 형식이 올바르지 않습니다.',
+    });
+  }
+  const key = params.idempotencyKey.trim();
+  if (!key || key.length > 80) {
+    throw new ApiError({
+      status: 400,
+      code: 'BIL_INVALID_INPUT',
+      message: '요청 고유값(Idempotency-Key)이 올바르지 않습니다.',
+    });
+  }
+  return apiRequest<CreatePassOrderResponse>('/me/billing/orders', {
+    method: 'POST',
+    auth: true,
+    idempotencyKey: key,
+    body: {
+      tenantId: params.tenantId,
+      productId: params.productId.trim(),
+      confirmedChangeSeq: params.confirmedChangeSeq,
+    },
+  });
+}
+
+/**
+ * API-BIL-05 · POST /api/me/billing/passes/{passId}/refunds
+ * 이용권 환불 요청 (일반 세션, Idempotency-Key 필수)
+ */
+export async function requestPassRefund(params: {
+  passId: string;
+  idempotencyKey: string;
+}): Promise<RequestPassRefundResponse> {
+  const passId = params.passId.trim();
+  const key = params.idempotencyKey.trim();
+  if (!passId || !key || key.length > 80) {
+    throw new ApiError({
+      status: 400,
+      code: 'BIL_INVALID_INPUT',
+      message: '환불 요청 정보를 확인해 주세요.',
+    });
+  }
+  const encoded = encodeURIComponent(passId);
+  return apiRequest<RequestPassRefundResponse>(`/me/billing/passes/${encoded}/refunds`, {
+    method: 'POST',
+    auth: true,
+    idempotencyKey: key,
+  });
+}
+
+/**
+ * API-BIL-07 · POST /api/me/billing/arrears-payments
+ * 미납 요금 납부 요청 (일반 세션 + 탈퇴 처리 중 제한 세션 허용, Idempotency-Key 필수)
+ */
+export async function createArrearsPayment(params: {
+  tenantId: string;
+  arrearsIds?: string[];
+  idempotencyKey: string;
+}): Promise<CreateArrearsPaymentResponse> {
+  if (!isValidTenantCode(params.tenantId)) {
+    throw new ApiError({
+      status: 400,
+      code: 'BIL_INVALID_INPUT',
+      message: '지자체 번호 형식이 올바르지 않습니다.',
+    });
+  }
+  const key = params.idempotencyKey.trim();
+  if (!key || key.length > 80) {
+    throw new ApiError({
+      status: 400,
+      code: 'BIL_INVALID_INPUT',
+      message: '요청 고유값(Idempotency-Key)이 올바르지 않습니다.',
+    });
+  }
+  return apiRequest<CreateArrearsPaymentResponse>('/me/billing/arrears-payments', {
+    method: 'POST',
+    auth: true,
+    idempotencyKey: key,
+    body: {
+      tenantId: params.tenantId,
+      ...(params.arrearsIds && params.arrearsIds.length > 0
+        ? { arrearsIds: params.arrearsIds }
+        : {}),
+    },
+  });
+}
+
+/**
+ * API-BIL-10 · GET /api/me/billing/payment-results
+ * 결제별 청구 반영 결과 조회 (일반 세션 + 탈퇴 처리 중 제한 세션 허용)
+ */
+export async function getBillingPaymentResult(
+  query: BillingPaymentResultQuery,
+): Promise<BillingPaymentResult> {
+  const qs =
+    'paymentId' in query
+      ? buildQuery({ paymentId: query.paymentId })
+      : 'orderId' in query
+        ? buildQuery({ orderId: query.orderId })
+        : buildQuery({ arrearsPaymentId: query.arrearsPaymentId });
+  return apiRequest<BillingPaymentResult>(`/me/billing/payment-results${qs}`, {
+    method: 'GET',
+    auth: true,
+  });
+}
+
+/**
+ * API-PAY-01 · POST /api/me/payment/payments/{paymentId}/approvals
+ * 결제 승인 요청 (일반 세션 + 탈퇴 처리 중 제한 세션 허용, 결제 시뮬레이터 상한 10초 고려 timeout 15초)
+ */
+export async function approvePayment(params: {
+  paymentId: string;
+  mileageAmount: number;
+  mockCard?: MockCardType;
+}): Promise<ApprovePaymentResponse> {
+  const paymentId = params.paymentId.trim();
+  if (!paymentId) {
+    throw new ApiError({
+      status: 400,
+      code: 'PAY_INVALID_INPUT',
+      message: '결제 번호가 필요합니다.',
+    });
+  }
+  const encoded = encodeURIComponent(paymentId);
+  return apiRequest<ApprovePaymentResponse>(`/me/payment/payments/${encoded}/approvals`, {
+    method: 'POST',
+    auth: true,
+    timeoutMs: 15_000,
+    body: {
+      mileageAmount: Math.max(0, Math.floor(params.mileageAmount)),
+      ...(params.mockCard ? { mockCard: params.mockCard } : {}),
+    },
+  });
+}
+
+/**
+ * API-PAY-02 · POST /api/me/payment/payments/{paymentId}/cancellations
+ * 결제 화면 취소 (일반 세션 + 탈퇴 처리 중 제한 세션 허용)
+ */
+export async function cancelPayment(paymentId: string): Promise<CancelPaymentResponse> {
+  const trimmed = paymentId.trim();
+  if (!trimmed) {
+    throw new ApiError({
+      status: 400,
+      code: 'PAY_INVALID_INPUT',
+      message: '결제 번호가 필요합니다.',
+    });
+  }
+  const encoded = encodeURIComponent(trimmed);
+  return apiRequest<CancelPaymentResponse>(`/me/payment/payments/${encoded}/cancellations`, {
+    method: 'POST',
     auth: true,
   });
 }

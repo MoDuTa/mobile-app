@@ -255,3 +255,123 @@ export type MyPaymentStatusDetail = {
   expiresAt: string;
   closedAt: string | null;
 };
+
+// ---------------------------------------------------------------------------
+// 2단계: 이용권 구매·환불·미납 납부·결제 승인/취소 (API-BIL-01/02/05/07/10, API-PAY-01/02)
+// ---------------------------------------------------------------------------
+
+export type PartialRefundPolicy = 'NONE' | 'PRORATED';
+export type PurchaseOrderStatus = 'PENDING' | 'COMPLETED' | 'CANCELED';
+export type OrderCancelReason = 'PAYMENT_CREATE_REJECTED' | 'PAYMENT_NOT_COMPLETED';
+export type ArrearsPaymentStatus = 'CHECKING' | 'APPLIED' | 'ENDED';
+export type BillingApplyStatus = 'CHECKING' | 'APPLIED' | 'ENDED';
+export type BillingSourceType = 'PASS_PURCHASE' | 'ARREARS_PAYMENT';
+export type PaymentPendingReason = 'MILEAGE_INSUFFICIENT' | 'MILEAGE_UNAVAILABLE';
+
+export type MockCardType =
+  | 'APPROVE'
+  | 'DECLINE'
+  | 'NO_RESPONSE_APPROVE'
+  | 'NO_RESPONSE_DECLINE'
+  | 'UNREACHABLE'
+  | 'LATE_APPROVE';
+
+/** API-BIL-01 · GET /me/billing/purchase-eligibility */
+export type PurchaseEligibility = {
+  tenantId: string;
+  productId: string;
+  isPurchasable: boolean;
+  blockReasons: BillingBlockReason[];
+  changeSeq: number | null;
+  productName: string | null;
+  price: number | null;
+  rideMinutes: number | null;
+  validDays: number | null;
+  refundWindowDays: number | null;
+  partialRefund: PartialRefundPolicy | null;
+  unpaidTotal: string | null;
+};
+
+/** API-BIL-02 · POST /me/billing/orders */
+export type PurchaseCurrentTerms = {
+  price: number;
+  rideMinutes: number;
+  validDays: number;
+  refundWindowDays: number;
+  partialRefund: PartialRefundPolicy;
+  isOnSale: boolean;
+};
+
+export type CreatePassOrderResponse = {
+  result: 'ORDERED' | 'TERMS_CHANGED';
+  orderId: string | null;
+  status: PurchaseOrderStatus | null;
+  price: number | null;
+  paymentId: string | null;
+  isDelayGuided: boolean | null;
+  passId: string | null;
+  cancelReason: OrderCancelReason | null;
+  changeSeq: number | null;
+  currentTerms: PurchaseCurrentTerms | null;
+};
+
+/** API-BIL-05 · POST /me/billing/passes/{passId}/refunds */
+export type RequestPassRefundResponse = {
+  refundAttemptId: string;
+  passId: string;
+  status: PassRefundAttemptStatus;
+  amount: number;
+  refundRule: PassRefundRule;
+  cardCancelAmount: number | null;
+  mileageRestoreAmount: number | null;
+  failReason: string | null;
+  requestedAt: string;
+};
+
+/** API-BIL-07 · POST /me/billing/arrears-payments */
+export type CreateArrearsPaymentResponse = {
+  arrearsPaymentId: string;
+  tenantId: string;
+  status: ArrearsPaymentStatus;
+  totalAmount: number;
+  items: { arrearsId: string; amount: number }[];
+  paymentId: string | null;
+  isDelayGuided: boolean;
+  endReason: OrderCancelReason | null;
+};
+
+/** API-BIL-10 · GET /me/billing/payment-results */
+export type BillingPaymentResult = {
+  sourceType: BillingSourceType;
+  sourceId: string;
+  applyStatus: BillingApplyStatus;
+  paymentId: string | null;
+  productName: string | null;
+  passId: string | null;
+  paidArrearsCount: number | null;
+  isRentalRestricted: boolean;
+};
+
+export type BillingPaymentResultQuery =
+  | { paymentId: string }
+  | { orderId: string }
+  | { arrearsPaymentId: string };
+
+/** API-PAY-01 · POST /me/payment/payments/{paymentId}/approvals */
+export type ApprovePaymentResponse = {
+  paymentId: string;
+  status: PaymentStatus;
+  pendingReason: PaymentPendingReason | null;
+  amount: number;
+  cardAmount: number;
+  mileageAmount: number;
+  expiresAt: string;
+  closedAt: string | null;
+};
+
+/** API-PAY-02 · POST /me/payment/payments/{paymentId}/cancellations */
+export type CancelPaymentResponse = {
+  paymentId: string;
+  status: PaymentStatus;
+  closedAt: string;
+};
