@@ -51,6 +51,11 @@ export function ProfileHome() {
                 <TextLine kind="heading">회원 정보를 불러오지 못했어요</TextLine>
                 <TextLine kind="muted">잠시 후 다시 조회해 주세요.</TextLine>
               </>
+            ) : state.member ? (
+              <>
+                <TextLine kind="heading">내 정보를 불러오고 있어요</TextLine>
+                <TextLine kind="muted">잠시만 기다려 주세요.</TextLine>
+              </>
             ) : (
               <>
                 <TextLine kind="heading">로그인이 필요해요</TextLine>
@@ -66,7 +71,7 @@ export function ProfileHome() {
             disabled={reloading}
             onPress={() => { void retryProfile(); }}
           />
-        ) : !profile ? (
+        ) : !state.member ? (
           <View style={profileStyles.authActions}>
             <View style={profileStyles.authActionHalf}>
               <Button title="로그인" onPress={() => open('login')} />

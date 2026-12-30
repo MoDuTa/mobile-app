@@ -35,8 +35,9 @@ export type PasswordRuleCheck = {
 };
 
 /**
- * 비밀번호: 8~64자, 영문 대·소문자·숫자·특수문자 포함, 공백·한글 불가,
- * 로그인 ID·전화번호와 다름.
+ * 비밀번호: 8~64자, 영문 대·소문자·숫자·특수문자 포함,
+ * 영문 자판 출력 가능 문자(`!`~`~`, ASCII 0x21~0x7E)만 허용(공백·한글·₩ 불가),
+ * 로그인 ID·전화번호와 다름 (`AccountInputs.password` 기준).
  */
 export function checkCitizenPasswordRules(
   password: string,
@@ -46,15 +47,15 @@ export function checkCitizenPasswordRules(
   const hasUpper = /[A-Z]/.test(password);
   const hasLower = /[a-z]/.test(password);
   const hasNumber = /\d/.test(password);
-  const hasSpecial = /[^A-Za-z0-9\s\uAC00-\uD7A3\u1100-\u11FF\u3130-\u318F]/.test(password);
-  const noWhitespaceOrKorean = !/[\s\uAC00-\uD7A3\u1100-\u11FF\u3130-\u318F]/.test(password);
+  const hasSpecial = /[!-/:-@[-`{-~]/.test(password);
+  const noWhitespaceOrKorean = password.length === 0 || /^[\x21-\x7E]+$/.test(password);
 
   const normalizedPw = password.toLowerCase();
   const normalizedId = identity?.loginId?.trim().toLowerCase();
   const normalizedPhone = identity?.phone ? normalizeDomesticPhoneDigits(identity.phone) : undefined;
   const differsFromIdentity =
     (!normalizedId || normalizedPw !== normalizedId) &&
-    (!normalizedPhone || normalizeDomesticPhoneDigits(password) !== normalizedPhone && password !== identity?.phone);
+    (!normalizedPhone || (password !== normalizedPhone && password !== identity?.phone));
 
   const isValid =
     hasLength &&

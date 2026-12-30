@@ -100,8 +100,12 @@ export async function performCitizenApiLogin(
       profileUnavailable: false,
     };
   } catch (error) {
-    // Per API-ACC-21: on 503 ACC_TEMPORARY_UNAVAILABLE, keep session but do not show stale profile info.
-    if (isApiError(error) && (error.status === 503 || error.status === 403)) {
+    // Per API-ACC-21 & boot restore policy: keep newly issued session on 503/403/504/network/timeout
+    // and show profileUnavailable instead of discarding a valid login.
+    if (
+      isApiError(error) &&
+      (error.status === 503 || error.status === 403 || error.status === 504 || error.isNetworkError || error.isTimeout)
+    ) {
       const latest = getMemoryAuthSession() ?? stored;
       return {
         result: 'LOGGED_IN',
