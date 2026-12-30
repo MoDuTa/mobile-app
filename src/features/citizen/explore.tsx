@@ -17,8 +17,10 @@ import { Button, Card, color, Copy, Empty, Field, Icon, InfoRow, MenuRow, Page, 
 import { type } from './typography';
 
 export function MapHome() {
-  const { state, ready, change } = useCitizen();
-  const now = useClock(Boolean(state.ride));
+  const { state, ready, remoteRental, change } = useCitizen();
+  const hasRemoteActiveRental = state.authMode === 'api' && remoteRental?.kind === 'active-rental';
+  const hasRemoteRentRequest = state.authMode === 'api' && remoteRental?.kind === 'rent-request';
+  const now = useClock(Boolean(state.ride) || hasRemoteActiveRental);
   const { stations: mapStations, refresh } = useStationFeed();
   const reducedMotion = useReducedMotion();
   const mapRef = useRef<MapCanvasRef>(null);
@@ -75,14 +77,23 @@ export function MapHome() {
   }, []);
 
   const selectedMileage = selected ? mileageSummary(selected, refresh) : undefined;
-  const rideElapsed = state.ride ? Math.max(0, now - state.ride.started) : 0;
+  const remoteActive = hasRemoteActiveRental ? remoteRental.rental : undefined;
+  const remoteStartedMs = remoteActive ? Date.parse(remoteActive.startedAt) : NaN;
+  const remoteDueMs = remoteActive ? Date.parse(remoteActive.dueAt) : NaN;
+  const rideElapsed = remoteActive && !Number.isNaN(remoteStartedMs)
+    ? Math.max(0, now - remoteStartedMs)
+    : state.ride
+      ? Math.max(0, now - state.ride.started)
+      : 0;
   const rideMinutes = Math.floor(rideElapsed / 60_000);
   const rideSeconds = Math.floor(rideElapsed / 1_000) % 60;
   const rideTime = rideMinutes + ':' + rideSeconds.toString().padStart(2, '0');
-  const rideOverdue = !!state.ride && rideElapsed > state.ride.minutes * 60_000;
-  const action: { label: string; icon: IconName; screen: Screen } = state.ride
+  const rideOverdue = remoteActive
+    ? remoteActive.status === 'OVERDUE' || (!Number.isNaN(remoteDueMs) && now > remoteDueMs)
+    : !!state.ride && rideElapsed > state.ride.minutes * 60_000;
+  const action: { label: string; icon: IconName; screen: Screen } = remoteActive || state.ride
     ? { label: rideOverdue ? '대여 시간 초과 · ' + rideTime : '대여 중 · ' + rideTime, icon: 'clock', screen: 'ride' }
-    : state.unlock && state.member
+    : (hasRemoteRentRequest || state.unlock) && state.member
       ? { label: '잠금 해제 상태 보기', icon: 'lock', screen: 'unlock' }
       : { label: '자전거 QR 대여', icon: 'scan', screen: arrearsTotal(state) > 0 ? 'arrears' : 'scan' };
 

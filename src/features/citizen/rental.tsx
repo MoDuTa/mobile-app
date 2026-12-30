@@ -1,7 +1,24 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { router, useIsFocused } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { getRideDetailBySource, isRentalApiConfigured } from '@/features/rental/api';
+import { getRentalErrorMessage, isDetailNotSwitchedError } from '@/features/rental/errors';
+import {
+  decodeRemoteRideRouteId,
+  END_REASON_LABELS,
+  formatKoreanDateTime,
+  formatRideDurationMinutes,
+  formatRideFee,
+  RENTAL_REPORT_RESOLUTION_LABELS,
+  RENTAL_REPORT_STATUS_LABELS,
+  RENTAL_REPORT_TYPE_LABELS,
+  RENT_REQUEST_BADGE_LABELS,
+  RENT_REQUEST_FAIL_REASON_LABELS,
+  resolveStationDisplayName,
+} from '@/features/rental/mappers';
+import type { RideDetail, RideDetailSource } from '@/features/rental/types';
+import { getTenantDisplayName } from '@/features/report/tenants';
 import { bikeTenant, isDemoBike, tenantFor } from './data';
 import { useStationFeed } from './station-feed';
 import { type } from './typography';
@@ -120,8 +137,113 @@ export function Rental({ id }: { id?: string }) {
 }
 
 export function UnlockScreen() {
-  const { state, change } = useCitizen();
+  const { state, remoteRental, change, refreshRemoteRental } = useCitizen();
+  const focused = useIsFocused();
   const now = useClock();
+  const [refreshing, setRefreshing] = useState(false);
+  const isRemoteMode = isRentalApiConfigured() && state.authMode === 'api' && state.member;
+
+  useEffect(() => {
+    if (!isRemoteMode || !focused) return;
+    void refreshRemoteRental();
+  }, [isRemoteMode, focused, refreshRemoteRental]);
+
+  if (isRemoteMode) {
+    const handleRefresh = async () => {
+      setRefreshing(true);
+      try {
+        await refreshRemoteRental();
+      } finally {
+        setRefreshing(false);
+      }
+    };
+
+    if (remoteRental?.kind === 'active-rental') {
+      return <RideScreen />;
+    }
+
+    if (remoteRental === null) {
+      return (
+        <Page title="잠금 해제 확인 중">
+          <Card>
+            <View style={styles.loadingRow}>
+              <ActivityIndicator color={color.accent} />
+              <TextLine kind="muted">대여 요청 상태를 확인하고 있어요.</TextLine>
+            </View>
+          </Card>
+        </Page>
+      );
+    }
+
+    if (remoteRental.kind === 'unavailable') {
+      return (
+        <Page title="잠금 해제 상태를 확인할 수 없어요">
+          <Empty title="대여 상태를 불러오지 못했어요" description={remoteRental.message} />
+          <Button title="다시 확인" busy={refreshing} onPress={handleRefresh} />
+        </Page>
+      );
+    }
+
+    if (remoteRental.kind === 'none') {
+      return (
+        <Page title="잠금 해제 요청이 없어요">
+          <Button title="QR 대여" onPress={() => open('scan')} />
+          <HomeButton />
+        </Page>
+      );
+    }
+
+    const req = remoteRental.request;
+    const isFailed = req.status === 'FAILED';
+    const isConfirmed = req.status === 'CONFIRMED';
+    const chipLabel = isFailed
+      ? '해제 실패'
+      : isConfirmed
+        ? '대여 확정'
+        : req.badge
+          ? RENT_REQUEST_BADGE_LABELS[req.badge]
+          : '응답 대기';
+    const chipTone = isFailed ? 'red' : isConfirmed ? 'plain' : 'amber';
+    const failMessage = req.failReason
+      ? RENT_REQUEST_FAIL_REASON_LABELS[req.failReason]
+      : '자전거 잠금이 열리지 않아 대여가 취소됐어요.';
+
+    return (
+      <Page
+        title={isFailed ? '잠금 해제를 확인하지 못했어요' : isConfirmed ? '대여가 확정됐어요' : '잠금 해제 확인 중'}
+        subtitle={getTenantDisplayName(remoteRental.slot.tenantId)}
+      >
+        <Card>
+          <Chip tone={chipTone}>{chipLabel}</Chip>
+          <InfoRow label="대여 요청 번호" value={req.rentRequestId} />
+          {isFailed ? (
+            <TextLine>{failMessage}</TextLine>
+          ) : isConfirmed ? (
+            <TextLine>대여가 확정됐어요. 이용 현황에서 진행 상태를 확인할 수 있어요.</TextLine>
+          ) : (
+            <TextLine>
+              {req.badge === 'ADMIN_CHECKING'
+                ? '확인 시간이 길어져 관리자가 대여 결과를 확인하고 있어요.'
+                : '잠금장치에서 응답이 오면 이용 상태를 확인할 수 있어요.'}
+            </TextLine>
+          )}
+          {remoteRental.fromFallbackCache ? (
+            <TextLine kind="muted">중앙 서버 연결이 지연돼 마지막으로 확인된 요청을 조회했어요.</TextLine>
+          ) : null}
+        </Card>
+        {isConfirmed ? (
+          <Button title="이용 현황 보기" onPress={() => open('ride')} />
+        ) : (
+          <Button title="상태 다시 확인" busy={refreshing} onPress={handleRefresh} />
+        )}
+        {isFailed ? <Button title="QR 대여 다시 시도" secondary onPress={() => open('scan')} /> : null}
+        {req.canReportUnlockFailure ? (
+          <Button title="해제 실패 신고" secondary onPress={() => open('report', 'unlock')} />
+        ) : null}
+      </Page>
+    );
+  }
+
   const request = state.unlock;
   if (!request && state.ride) return <RideScreen />;
   if (!request) return <Page title="잠금 해제 요청이 없어요"><Button title="QR 대여" onPress={() => open('scan')} /></Page>;
@@ -144,8 +266,130 @@ export function UnlockScreen() {
 }
 
 export function RideScreen() {
-  const { state, change } = useCitizen();
+  const { state, remoteRental, change, refreshRemoteRental } = useCitizen();
+  const focused = useIsFocused();
   const now = useClock();
+  const [refreshing, setRefreshing] = useState(false);
+  const isRemoteMode = isRentalApiConfigured() && state.authMode === 'api' && state.member;
+
+  useEffect(() => {
+    if (!isRemoteMode || !focused) return;
+    void refreshRemoteRental();
+  }, [isRemoteMode, focused, refreshRemoteRental]);
+
+  if (isRemoteMode) {
+    const handleRefresh = async () => {
+      setRefreshing(true);
+      try {
+        await refreshRemoteRental();
+      } finally {
+        setRefreshing(false);
+      }
+    };
+
+    if (remoteRental === null) {
+      return (
+        <Page title="이용 현황">
+          <Card>
+            <View style={styles.loadingRow}>
+              <ActivityIndicator color={color.accent} />
+              <TextLine kind="muted">진행 중인 대여 정보를 불러오고 있어요.</TextLine>
+            </View>
+          </Card>
+        </Page>
+      );
+    }
+
+    if (remoteRental.kind === 'unavailable') {
+      return (
+        <Page title="이용 현황">
+          <Empty title="진행 중인 대여를 확인할 수 없어요" description={remoteRental.message} />
+          <Button title="다시 확인" busy={refreshing} onPress={handleRefresh} />
+        </Page>
+      );
+    }
+
+    if (remoteRental.kind === 'rent-request') {
+      return <UnlockScreen />;
+    }
+
+    if (remoteRental.kind === 'none') {
+      return (
+        <Page title="진행 중인 이용이 없어요">
+          <Button title="이용 내역 보기" secondary onPress={() => open('records')} />
+          <HomeButton />
+        </Page>
+      );
+    }
+
+    const active = remoteRental.rental;
+    const startedMs = Date.parse(active.startedAt);
+    const dueMs = Date.parse(active.dueAt);
+    const elapsedMs = Number.isNaN(startedMs) ? 0 : Math.max(0, now - startedMs);
+    const overdue = active.status === 'OVERDUE' || (!Number.isNaN(dueMs) && now > dueMs);
+    const overdueMinutes = !Number.isNaN(dueMs) && now > dueMs ? Math.floor((now - dueMs) / 60_000) : 0;
+    const isTempLocked = active.usageStatus === 'TEMP_LOCKED';
+    const warningText = overdue && styles.heroWarningText;
+
+    return (
+      <Page
+        title="이용 중"
+        subtitle={`자전거 ${active.bikeNo} · ${getTenantDisplayName(active.tenantId)}`}
+      >
+        <View style={[styles.rideHero, overdue && styles.rideHeroOverdue]}>
+          <View aria-hidden style={[styles.heroIcon, overdue && styles.heroIconOverdue]}>
+            {overdue ? <Copy style={styles.heroWarningMark}>!</Copy> : <Icon name="clock" tint="white" size={28} />}
+          </View>
+          <Copy accessibilityLiveRegion="polite" style={[styles.heroLabel, warningText]}>
+            {overdue ? '누적 이용 시간 · 대여 시간 초과' : '누적 이용 시간'}
+          </Copy>
+          <Copy style={[styles.heroTime, warningText]}>{formatRideTime(Math.floor(elapsedMs / 1_000))}</Copy>
+          {overdue ? <Copy style={[styles.heroLabel, warningText]}>연체 경과 {overdueMinutes}분</Copy> : null}
+          {isTempLocked ? <Copy style={[styles.heroNote, warningText]}>임시잠금 중에도 이용 시간이 계속돼요.</Copy> : null}
+          {overdue ? (
+            <Copy style={[styles.heroNote, warningText]}>
+              {isTempLocked ? '임시잠금을 해제하고 반납해 주세요.' : '가까운 등록 대여소에 반납해 주세요.'}
+            </Copy>
+          ) : null}
+        </View>
+        <Card>
+          <View style={styles.badgeRow}>
+            <Chip tone={overdue ? 'red' : 'plain'}>{overdue ? '연체' : '이용 중'}</Chip>
+            <Chip tone={isTempLocked ? 'amber' : 'plain'}>{isTempLocked ? '임시잠금' : '대여 중'}</Chip>
+            {active.isTheftHold ? <Chip tone="amber">도난 보류</Chip> : null}
+          </View>
+          <InfoRow label="자전거 번호" value={active.bikeNo} />
+          <InfoRow label="이용 시작" value={formatKoreanDateTime(active.startedAt)} />
+          <InfoRow label="반납 예정" value={formatKoreanDateTime(active.dueAt)} />
+          {active.estimatedOverFee !== null ? (
+            <InfoRow label="예상 초과 요금" value={won(active.estimatedOverFee)} />
+          ) : overdue ? (
+            <InfoRow label="예상 초과 요금" value="요금 항목 확인 중" />
+          ) : null}
+          {active.isTheftHold ? (
+            <InfoRow label="도난 전환 예정" value="보류" />
+          ) : active.theftConvertAt ? (
+            <InfoRow label="도난 전환 예정" value={formatKoreanDateTime(active.theftConvertAt)} />
+          ) : null}
+          {remoteRental.fromFallbackCache ? (
+            <TextLine kind="muted">중앙 서버 연결이 지연돼 마지막으로 확인된 대여 정보를 조회했어요.</TextLine>
+          ) : null}
+          <TextLine kind="muted">같은 지자체의 등록 대여소라면 언제든 반납할 수 있어요.</TextLine>
+        </Card>
+        <Button title="상태 새로고침" secondary busy={refreshing} onPress={handleRefresh} />
+        {active.canConfirmReturn ? (
+          <Button title="반납 방법" icon="pin" onPress={() => open('return-guide')} />
+        ) : null}
+        {active.canReportReturnFailure ? (
+          <Button title="반납 확인이 안 돼요" secondary onPress={() => open('report', 'return')} />
+        ) : null}
+        {isTempLocked && active.canReportUnlockFailure ? (
+          <Button title="잠금 해제 실패 신고" secondary onPress={() => open('report', 'unlock')} />
+        ) : null}
+      </Page>
+    );
+  }
+
   const ride = state.ride;
   if (!ride) return <Page title="진행 중인 이용이 없어요"><HomeButton /></Page>;
   const { elapsedMs, overdue } = rideTiming(ride, now);
@@ -184,14 +428,52 @@ export function RideScreen() {
 }
 
 export function ReturnGuide() {
-  const { state, change } = useCitizen();
+  const { state, remoteRental, change, refreshRemoteRental } = useCitizen();
   const { stations } = useStationFeed();
   const [simulator, showSimulator] = useState(false);
   const [choosingStation, setChoosingStation] = useState(false);
   const [stationId, setStationId] = useState('seoul-gwanghwamun');
+  const [checkingReturn, setCheckingReturn] = useState(false);
   const returnStations = stations.filter((station) => station.tenant === bikeTenant).slice(0, 20);
   const selectedStation = returnStations.find((station) => station.id === stationId) ?? returnStations[0];
+  const isRemoteActive = state.authMode === 'api' && remoteRental?.kind === 'active-rental';
   const ride = state.ride;
+
+  if (isRemoteActive) {
+    const active = remoteRental.rental;
+    return (
+      <Page title="반납 방법" subtitle={getTenantDisplayName(active.tenantId)}>
+        <Card>
+          <TextLine kind="heading">1. 관할 지자체 대여소에 세워 주세요</TextLine>
+          <TextLine>{getTenantDisplayName(active.tenantId)}의 등록 대여소 어디서든 반납할 수 있어요.</TextLine>
+          <TextLine kind="heading">2. 자전거의 레버를 잠그세요</TextLine>
+          <TextLine>주차 구역에서 자전거 뒷바퀴의 잠금 레버를 끝까지 내려 주세요.</TextLine>
+          <TextLine kind="heading">3. 반납 완료를 확인하세요</TextLine>
+          <TextLine>잠금 뒤 아래 버튼으로 서버 반납 상태를 확인하거나 이용 내역에서 확인할 수 있어요.</TextLine>
+        </Card>
+        <Button
+          title="반납 상태 확인"
+          busy={checkingReturn}
+          onPress={async () => {
+            setCheckingReturn(true);
+            try {
+              const next = await refreshRemoteRental();
+              if (next?.kind === 'none') {
+                open('records');
+              }
+            } finally {
+              setCheckingReturn(false);
+            }
+          }}
+        />
+        <Button title="이용 상태 보기" secondary onPress={() => router.back()} />
+        {active.canReportReturnFailure ? (
+          <Button title="반납 확인이 안 돼요" secondary onPress={() => open('report', 'return')} />
+        ) : null}
+      </Page>
+    );
+  }
+
   if (!ride) return <Result />;
 
   function lockAtStation(now: number, overage = false, failure = false) {
@@ -235,8 +517,146 @@ export function ReturnGuide() {
   );
 }
 
+function RemoteRideDetailView({
+  detailSource,
+  tenantId,
+  rideId,
+}: {
+  detailSource: RideDetailSource;
+  tenantId: string;
+  rideId: string;
+}) {
+  const [detail, setDetail] = useState<RideDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [notSwitched, setNotSwitched] = useState(false);
+  const [reloadSeq, setReloadSeq] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    getRideDetailBySource(detailSource, tenantId, rideId)
+      .then((data) => {
+        if (!active) return;
+        setDetail(data);
+        setError('');
+        setNotSwitched(false);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setDetail(null);
+        setNotSwitched(isDetailNotSwitchedError(err));
+        setError(getRentalErrorMessage(err, '이용 내역 상세를 불러오지 못했어요.'));
+      })
+      .finally(() => {
+        if (!active) return;
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [detailSource, tenantId, rideId, reloadSeq]);
+
+  const handleRetry = () => {
+    setLoading(true);
+    setError('');
+    setNotSwitched(false);
+    setReloadSeq((seq) => seq + 1);
+  };
+
+  if (loading) {
+    return (
+      <Page title="이용 상세">
+        <Card>
+          <View style={styles.loadingRow}>
+            <ActivityIndicator color={color.accent} />
+            <TextLine kind="muted">이용 상세 정보를 불러오고 있어요.</TextLine>
+          </View>
+        </Card>
+      </Page>
+    );
+  }
+
+  if (error || !detail) {
+    return (
+      <Page title="이용 상세">
+        <Empty
+          title="이용 상세를 불러올 수 없어요"
+          description={error || '이용 내역 정보를 확인할 수 없어요.'}
+        />
+        {notSwitched ? (
+          <Button title="이용 내역 목록으로 돌아가기" onPress={() => router.back()} />
+        ) : null}
+        <Button title="다시 불러오기" secondary onPress={handleRetry} />
+      </Page>
+    );
+  }
+
+  const rentStationLabel = resolveStationDisplayName(detail.rentStationId, detail.rentStationName);
+  const returnStationLabel = detail.returnStationId
+    ? resolveStationDisplayName(detail.returnStationId, detail.returnStationName)
+    : '-';
+
+  return (
+    <Page title="이용 상세" subtitle={getTenantDisplayName(detail.tenantId)}>
+      <Card>
+        <View style={styles.badgeRow}>
+          <Chip tone={detail.endReason === 'RETURNED' ? 'plain' : 'amber'}>
+            {END_REASON_LABELS[detail.endReason]}
+          </Chip>
+          {detailSource === 'CENTRAL' ? <Chip>보존 이력</Chip> : null}
+        </View>
+        <InfoRow label="이용 번호" value={detail.rideId} />
+        <InfoRow label="자전거 번호" value={detail.bikeNo} />
+        <InfoRow label="대여 대여소" value={rentStationLabel} />
+        <InfoRow label="반납 대여소" value={returnStationLabel} />
+        <InfoRow label="이용 시작" value={formatKoreanDateTime(detail.startedAt)} />
+        <InfoRow label="이용 종료" value={formatKoreanDateTime(detail.endedAt)} />
+        <InfoRow label="이용 시간" value={formatRideDurationMinutes(detail.startedAt, detail.endedAt)} />
+      </Card>
+      <Card>
+        <TextLine kind="heading">요금 정보</TextLine>
+        <InfoRow label="확정 요금" value={formatRideFee(detail.feeAmount, detail.legacyFeeUnit)} />
+        {/* TODO(billing·mileage API 연동): 결제 상태(API-BIL-08) 및 적립 마일리지(API-MIL-08) 연동 시 표시 */}
+        <TextLine kind="muted">결제 상태와 적립 마일리지는 결제·마일리지 내역에서 확인할 수 있어요.</TextLine>
+      </Card>
+      {detail.reports.length > 0 ? (
+        <Card>
+          <TextLine kind="heading">신고 및 처리 이력</TextLine>
+          {detail.reports.map((rep) => (
+            <View key={rep.reportId} style={styles.reportItem}>
+              <InfoRow
+                label={RENTAL_REPORT_TYPE_LABELS[rep.reportType]}
+                value={RENTAL_REPORT_STATUS_LABELS[rep.status]}
+              />
+              <TextLine kind="muted">신고 시각: {formatKoreanDateTime(rep.reportedAt)}</TextLine>
+              {rep.resolution ? (
+                <TextLine kind="muted">
+                  처리 결과: {RENTAL_REPORT_RESOLUTION_LABELS[rep.resolution]}
+                  {rep.resolvedAt ? ` (${formatKoreanDateTime(rep.resolvedAt)})` : ''}
+                </TextLine>
+              ) : null}
+            </View>
+          ))}
+        </Card>
+      ) : null}
+      <HomeButton />
+      <Button secondary title="이용 내역 보기" onPress={() => open('records')} />
+    </Page>
+  );
+}
+
 export function Result({ id }: { id?: string }) {
   const { state } = useCitizen();
+  const remoteTarget = decodeRemoteRideRouteId(id);
+  if (remoteTarget) {
+    return (
+      <RemoteRideDetailView
+        detailSource={remoteTarget.detailSource}
+        tenantId={remoteTarget.tenantId}
+        rideId={remoteTarget.rideId}
+      />
+    );
+  }
   const trip = id ? state.trips.find((item) => item.id === id) : state.trips[0];
   if (!trip) return <Page title="이용 결과를 찾을 수 없어요"><HomeButton /></Page>;
   const feeStatus = tripFeeStatus(state, trip);
@@ -286,4 +706,7 @@ const styles = StyleSheet.create({
   heroLabel: { ...type.label, color: '#E2F2E9', textAlign: 'center' },
   heroNote: { ...type.caption, color: '#E2F2E9', textAlign: 'center' },
   heroWarningText: { color: color.danger },
+  loadingRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  reportItem: { paddingTop: 6, borderTopWidth: 1, borderTopColor: color.line, gap: 4 },
 });

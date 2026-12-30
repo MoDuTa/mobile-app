@@ -90,8 +90,10 @@ export default function CitizenRoute() {
     return <Redirect href={{ pathname: '/citizen/[screen]', params: { screen: 'arrears' } }} />;
   }
   const Component = route.component;
-  const showingRide = session.state.ride && (screen === 'rental' || (screen === 'unlock' && !session.state.unlock));
-  const showingResult = screen === 'return-guide' && !session.state.ride;
+  const hasActiveRide = Boolean(session.state.ride) || (session.state.authMode === 'api' && session.remoteRental?.kind === 'active-rental');
+  const hasPendingUnlock = Boolean(session.state.unlock) || (session.state.authMode === 'api' && session.remoteRental?.kind === 'rent-request');
+  const showingRide = hasActiveRide && (screen === 'rental' || (screen === 'unlock' && !hasPendingUnlock));
+  const showingResult = screen === 'return-guide' && !hasActiveRide;
   const needsLogin = !route.public && (!session.state.member || !session.state.consent);
   const title = needsLogin ? '로그인' : showingRide ? '이용 현황' : showingResult ? '이용 결과' : route.title;
   return (

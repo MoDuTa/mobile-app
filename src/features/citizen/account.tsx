@@ -1,6 +1,21 @@
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { StyleSheet, Switch, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Switch, TouchableOpacity, View } from 'react-native';
+import { isRentalApiConfigured, listMyRides } from '@/features/rental/api';
+import { getRentalErrorMessage } from '@/features/rental/errors';
+import {
+  encodeRemoteRideRouteId,
+  END_REASON_LABELS,
+  formatKoreanDate,
+  formatRideDurationMinutes,
+  formatRideFee,
+  getRideHistoryDateRange,
+  resolveStationDisplayName,
+  RIDE_HISTORY_PERIOD_OPTIONS,
+  type RideHistoryPeriodPreset,
+} from '@/features/rental/mappers';
+import type { RideHistoryItem } from '@/features/rental/types';
+import { getTenantDisplayName } from '@/features/report/tenants';
 import { AuthLogin, ChangePassword, FindLoginId, providerLabels, ResetPassword, SignUp } from './auth';
 import { cityServiceFor } from './city-passes';
 import { cardLabel, paymentName, paymentStatusLabels, paymentTenant } from './pay-model';
@@ -11,7 +26,7 @@ import { Button, Card, Chip, color, Copy, Empty, Icon, InfoRow, MenuRow, Page, T
 export { AuthLogin, AuthLogin as DemoLogin, ChangePassword, FindLoginId, ResetPassword, SignUp };
 
 export function ProfileHome() {
-  const { state, refreshMyAccount } = useCitizen();
+  const { state, remoteRental, refreshMyAccount } = useCitizen();
   const [reloading, setReloading] = useState(false);
   const card = state.member ? selectedCard(state) : undefined;
   const due = arrearsTotal(state);
@@ -88,7 +103,11 @@ export function ProfileHome() {
           <TextLine kind="muted">진행 중인 반납, 미납 요금 납부, 로그아웃만 이용할 수 있어요.</TextLine>
         </Card>
       ) : null}
-      {state.ride ? <MenuRow variant="card" title="이용 중인 자전거" icon="bike" onPress={() => open('ride')} /> : null}
+      {state.ride || (isApiMode && remoteRental?.kind === 'active-rental') ? (
+        <MenuRow variant="card" title="이용 중인 자전거" icon="bike" onPress={() => open('ride')} />
+      ) : isApiMode && remoteRental?.kind === 'rent-request' ? (
+        <MenuRow variant="card" title="잠금 해제 상태 확인" icon="lock" onPress={() => open('unlock')} />
+      ) : null}
       <View style={profileStyles.section}>
         <Copy accessibilityRole="header" style={profileStyles.sectionTitle}>이용 및 결제</Copy>
         <MenuRow variant="list" title="모두타 페이" icon="wallet" detail={card ? cardLabel(card) : '결제 카드 관리'} onPress={() => open('pay')} />
@@ -116,22 +135,265 @@ const profileStyles = StyleSheet.create({
   authActionHalf: { flex: 1 },
   section: { paddingTop: 4 },
   sectionTitle: { ...type.label, color: color.muted, paddingBottom: 3 },
+  periodRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  periodChip: {
+    minHeight: 34,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: color.line,
+    backgroundColor: color.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  periodChipActive: { borderColor: color.accent, backgroundColor: color.soft },
+  periodLabel: { ...type.caption, color: color.muted },
+  periodLabelActive: { color: color.accent, fontWeight: '600' },
+  loadingRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
 });
 
 export function Records() {
   const { state } = useCitizen();
   const [billing, setBilling] = useState(false);
+  const isRemoteHistoryMode = isRentalApiConfigured() && state.authMode === 'api' && state.member;
+
+  const [periodPreset, setPeriodPreset] = useState<RideHistoryPeriodPreset>('3m');
+  const [remoteRides, setRemoteRides] = useState<RideHistoryItem[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingRides, setLoadingRides] = useState(isRemoteHistoryMode);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [ridesError, setRidesError] = useState('');
+  const [reloadSeq, setReloadSeq] = useState(0);
+  const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (!isRemoteHistoryMode || billing) return;
+    let active = true;
+    const seq = ++requestSeqRef.current;
+    const range = getRideHistoryDateRange(periodPreset);
+
+    listMyRides({ from: range.from, to: range.to, size: 20 })
+      .then((res) => {
+        if (!active || requestSeqRef.current !== seq) return;
+        setRemoteRides(res.data);
+        setNextCursor(res.page.nextCursor);
+        setRidesError('');
+      })
+      .catch((err) => {
+        if (!active || requestSeqRef.current !== seq) return;
+        setRemoteRides([]);
+        setNextCursor(null);
+        setRidesError(getRentalErrorMessage(err, '이용 내역을 불러오지 못했어요.'));
+      })
+      .finally(() => {
+        if (!active || requestSeqRef.current !== seq) return;
+        setLoadingMore(false);
+        setLoadingRides(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isRemoteHistoryMode, billing, periodPreset, reloadSeq]);
+
+  const handleSelectPeriod = (preset: RideHistoryPeriodPreset) => {
+    if (preset === periodPreset) return;
+    setLoadingMore(false);
+    setLoadingRides(true);
+    setRidesError('');
+    setPeriodPreset(preset);
+  };
+
+  const handleReloadRides = () => {
+    setLoadingMore(false);
+    setLoadingRides(true);
+    setRidesError('');
+    setReloadSeq((seq) => seq + 1);
+  };
+
+  const handleLoadMoreRides = async () => {
+    if (!isRemoteHistoryMode || !nextCursor || loadingMore) return;
+    const seq = requestSeqRef.current;
+    const range = getRideHistoryDateRange(periodPreset);
+    setLoadingMore(true);
+    try {
+      const res = await listMyRides({
+        from: range.from,
+        to: range.to,
+        cursor: nextCursor,
+        size: 20,
+      });
+      if (requestSeqRef.current !== seq) return;
+      setRemoteRides((prev) => {
+        const seen = new Set(prev.map((item) => item.rideId));
+        const appended = res.data.filter((item) => !seen.has(item.rideId));
+        return [...prev, ...appended];
+      });
+      setNextCursor(res.page.nextCursor);
+    } catch (err) {
+      if (requestSeqRef.current !== seq) return;
+      setRidesError(getRentalErrorMessage(err, '추가 이용 내역을 불러오지 못했어요.'));
+    } finally {
+      if (requestSeqRef.current === seq) {
+        setLoadingMore(false);
+      }
+    }
+  };
+
   return (
     <Page title="이용·결제 내역">
-      <Button secondary title={billing ? '이용 내역 보기' : '결제 내역 보기'} onPress={() => setBilling(!billing)} />
-      {billing ? state.payments.length ? state.payments.map((payment) => {
-        const service = cityServiceFor(paymentTenant(payment));
-        const detail = [service?.city, service?.name, won(payment.amount), paymentStatusLabels[payment.status]].filter(Boolean).join(' · ');
-        return <MenuRow key={payment.id} title={paymentName(payment)} detail={detail} icon="ticket" onPress={() => open(payment.status === 'pending' ? 'checkout' : 'payment', payment.id)} />;
-      })
-        : <Empty title="결제 내역이 없어요" description="체험 주문이 생성되면 여기에 표시돼요." />
-        : state.trips.length ? state.trips.map((trip) => <MenuRow key={trip.id} title={trip.station} detail={new Date(trip.ended).toLocaleDateString('ko-KR') + ' · 자전거 ' + trip.bike} icon="bike" onPress={() => open('result', trip.id)} />)
-          : <Empty title="이용 내역이 없어요" description="체험 대여를 반납하면 여기에 표시돼요." />}
+      <Button
+        secondary
+        title={billing ? '이용 내역 보기' : '결제 내역 보기'}
+        onPress={() => {
+          const nextBilling = !billing;
+          setBilling(nextBilling);
+          if (!nextBilling && isRemoteHistoryMode) {
+            setLoadingMore(false);
+            setLoadingRides(true);
+            setRidesError('');
+          }
+        }}
+      />
+      {billing ? (
+        state.payments.length ? (
+          state.payments.map((payment) => {
+            const service = cityServiceFor(paymentTenant(payment));
+            const detail = [
+              service?.city,
+              service?.name,
+              won(payment.amount),
+              paymentStatusLabels[payment.status],
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            return (
+              <MenuRow
+                key={payment.id}
+                title={paymentName(payment)}
+                detail={detail}
+                icon="ticket"
+                onPress={() => open(payment.status === 'pending' ? 'checkout' : 'payment', payment.id)}
+              />
+            );
+          })
+        ) : (
+          <Empty title="결제 내역이 없어요" description="결제 내역이 생성되면 여기에 표시돼요." />
+        )
+      ) : isRemoteHistoryMode ? (
+        <>
+          <View style={profileStyles.periodRow}>
+            {RIDE_HISTORY_PERIOD_OPTIONS.map((opt) => {
+              const active = periodPreset === opt.id;
+              return (
+                <TouchableOpacity
+                  key={opt.id}
+                  activeOpacity={0.78}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => handleSelectPeriod(opt.id)}
+                  style={[profileStyles.periodChip, active && profileStyles.periodChipActive]}
+                >
+                  <Copy style={[profileStyles.periodLabel, active && profileStyles.periodLabelActive]}>
+                    {opt.label}
+                  </Copy>
+                </TouchableOpacity>
+              );
+            })}
+            <TouchableOpacity
+              activeOpacity={0.78}
+              accessibilityRole="button"
+              onPress={handleReloadRides}
+              style={profileStyles.periodChip}
+            >
+              <Copy style={profileStyles.periodLabel}>새로고침</Copy>
+            </TouchableOpacity>
+          </View>
+
+          {loadingRides ? (
+            <Card>
+              <View style={profileStyles.loadingRow}>
+                <ActivityIndicator color={color.accent} />
+                <TextLine kind="muted">이용 내역을 불러오고 있어요.</TextLine>
+              </View>
+            </Card>
+          ) : ridesError ? (
+            <>
+              <Empty title="이용 내역을 불러오지 못했어요" description={ridesError} />
+              <Button title="다시 불러오기" secondary onPress={handleReloadRides} />
+            </>
+          ) : remoteRides.length > 0 ? (
+            <>
+              {remoteRides.map((item) => {
+                const title = item.returnStationId
+                  ? resolveStationDisplayName(item.returnStationId)
+                  : item.rentStationId
+                    ? resolveStationDisplayName(item.rentStationId)
+                    : getTenantDisplayName(item.tenantId);
+                const meta = [
+                  formatKoreanDate(item.endedAt),
+                  item.bikeNo ? `자전거 ${item.bikeNo}` : '1년 경과 유료 내역',
+                  formatRideDurationMinutes(item.startedAt, item.endedAt),
+                  formatRideFee(item.feeAmount, item.legacyFeeUnit),
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+
+                // API-RNT-24: 1년 경과 건은 detailSource가 null이며 상세 버튼을 숨김
+                if (!item.detailSource) {
+                  return (
+                    <Card key={item.rideId}>
+                      <TextLine kind="heading">{title}</TextLine>
+                      <TextLine kind="muted">{meta}</TextLine>
+                      <TextLine kind="muted">1년이 지난 대여는 요약 정보만 제공돼요.</TextLine>
+                    </Card>
+                  );
+                }
+
+                const detailSource = item.detailSource;
+                return (
+                  <MenuRow
+                    key={item.rideId}
+                    title={title}
+                    detail={meta}
+                    value={item.endReason ? END_REASON_LABELS[item.endReason] : undefined}
+                    icon="bike"
+                    onPress={() =>
+                      open('result', encodeRemoteRideRouteId(detailSource, item.tenantId, item.rideId))
+                    }
+                  />
+                );
+              })}
+              {nextCursor ? (
+                <Button
+                  title="더 보기"
+                  secondary
+                  busy={loadingMore}
+                  onPress={handleLoadMoreRides}
+                />
+              ) : null}
+            </>
+          ) : (
+            <Empty
+              title="조회 기간에 이용 내역이 없어요"
+              description="다른 기간을 선택하거나 자전거를 이용한 뒤 다시 확인해 주세요."
+            />
+          )}
+        </>
+      ) : state.trips.length ? (
+        state.trips.map((trip) => (
+          <MenuRow
+            key={trip.id}
+            title={trip.station}
+            detail={new Date(trip.ended).toLocaleDateString('ko-KR') + ' · 자전거 ' + trip.bike}
+            icon="bike"
+            onPress={() => open('result', trip.id)}
+          />
+        ))
+      ) : (
+        <Empty title="이용 내역이 없어요" description="체험 대여를 반납하면 여기에 표시돼요." />
+      )}
     </Page>
   );
 }
@@ -148,13 +410,15 @@ export function Mileage() {
 }
 
 export function Account() {
-  const { state, change, refreshMyAccount, signOutApi } = useCitizen();
+  const { state, remoteRental, change, refreshMyAccount, signOutApi } = useCitizen();
   const [confirm, setConfirm] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [reloading, setReloading] = useState(false);
   const isApiMode = state.authMode === 'api';
   const profile = isApiMode ? state.profile : (state.profile ?? demoProfile);
-  const blocked = !!state.ride || arrearsTotal(state) > 0 || state.payments.some((item) => item.status === 'pending' || item.status === 'approving' || (item.status === 'paid' && item.fulfillAt && !item.fulfilled));
+  const hasRemoteActive =
+    isApiMode && (remoteRental?.kind === 'active-rental' || remoteRental?.kind === 'rent-request');
+  const blocked = !!state.ride || hasRemoteActive || arrearsTotal(state) > 0 || state.payments.some((item) => item.status === 'pending' || item.status === 'approving' || (item.status === 'paid' && item.fulfillAt && !item.fulfilled));
   const notificationEnabled = profile?.appNotificationEnabled ?? true;
   const kakaoLinked = isApiMode
     ? Boolean(state.myAccount?.loginMethods.isKakaoLinked)

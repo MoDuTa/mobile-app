@@ -298,11 +298,30 @@ function RemoteReportDetailView({
 }
 
 export function Report({ id }: { id?: string }) {
-  const { state, change } = useCitizen();
+  const { state, remoteRental, change } = useCitizen();
   const auth = useReportAuth();
   const apiConfigured = isReportApiConfigured();
   const isRemoteMode = apiConfigured && Boolean(auth.accessToken);
   const isWithdrawing = auth.sessionType === 'PROCESSING_RESTRICTED';
+
+  const remoteActiveRide =
+    isRemoteMode && remoteRental?.kind === 'active-rental'
+      ? { id: remoteRental.rental.rentalId, bike: remoteRental.rental.bikeNo }
+      : undefined;
+  const effectiveRide = remoteActiveRide ?? state.ride;
+  const remotePendingUnlockRequest =
+    isRemoteMode &&
+    remoteRental?.kind === 'rent-request' &&
+    remoteRental.request.canReportUnlockFailure
+      ? remoteRental
+      : undefined;
+  const remoteTempLockUnlock =
+    isRemoteMode &&
+    remoteRental?.kind === 'active-rental' &&
+    remoteRental.rental.usageStatus === 'TEMP_LOCKED' &&
+    remoteRental.rental.canReportUnlockFailure
+      ? remoteRental.rental
+      : undefined;
 
   const remoteDetailTarget = decodeRemoteReportRouteId(id);
   const category = categories.find((item) => item.id === id);
@@ -312,7 +331,7 @@ export function Report({ id }: { id?: string }) {
   const isInquiry = category?.id === 'inquiry';
 
   const [content, setContent] = useState('');
-  const [bike, setBike] = useState(() => (isFault ? (state.ride?.bike ?? '') : ''));
+  const [bike, setBike] = useState(() => (isFault ? (effectiveRide?.bike ?? '') : ''));
   const [faultPart, setFaultPart] = useState<BreakdownSubType>();
   const [selectedTenantCode, setSelectedTenantCode] = useState<string>(() =>
     tenantCodeForSlug(bikeTenant),
@@ -353,15 +372,22 @@ export function Report({ id }: { id?: string }) {
   const now = useClock(!!request && request.outcome !== 'success');
   const failedUnlock =
     request && request.outcome !== 'success' && now >= request.until ? request : undefined;
-  const returnRide = isReturn ? state.ride : undefined;
-  const lossRide = isLoss ? state.ride : undefined;
+  const returnRide = isReturn ? effectiveRide : undefined;
+  const lossRide = isLoss ? effectiveRide : undefined;
   const unlock = isUnlock ? failedUnlock : undefined;
+  const unlockPendingRequest = isUnlock ? remotePendingUnlockRequest : undefined;
+  const unlockTempLock = isUnlock ? remoteTempLockUnlock : undefined;
   const relatedKey = returnRide
     ? 'return:' + returnRide.id
-    : unlock
-      ? 'unlock:' + unlock.bike + ':' + unlock.until
-      : undefined;
-  const relatedBike = returnRide?.bike ?? unlock?.bike ?? lossRide?.bike;
+    : unlockPendingRequest
+      ? 'unlock:req:' + unlockPendingRequest.request.rentRequestId
+      : unlockTempLock
+        ? 'unlock:temp:' + unlockTempLock.rentalId
+        : unlock
+          ? 'unlock:' + unlock.bike + ':' + unlock.until
+          : undefined;
+  const relatedBike =
+    returnRide?.bike ?? unlockTempLock?.bikeNo ?? unlock?.bike ?? lossRide?.bike;
   const demoReceipt =
     submittedDemo ??
     (relatedKey ? state.reports.find((report) => report.relatedKey === relatedKey) : undefined);
@@ -674,7 +700,7 @@ export function Report({ id }: { id?: string }) {
           title="탈퇴 처리 중에는 반납 확인 실패 신고만 가능해요"
           description="현재 계정은 탈퇴 처리 중이에요. 미반납 대여 확인이 필요할 때만 반납 확인 실패 신고를 접수할 수 있어요."
         />
-        {state.ride ? (
+        {effectiveRide ? (
           <Button title="반납 확인 실패 신고하기" onPress={() => open('report', 'return')} />
         ) : null}
       </Page>
@@ -703,7 +729,7 @@ export function Report({ id }: { id?: string }) {
             </TextLine>
           </Card>
         ) : null}
-        {state.ride ? (
+        {effectiveRide ? (
           <MenuRow
             title="반납 확인이 안 돼요"
             detail="현재 이용 중인 자전거의 반납 문제"
@@ -711,7 +737,7 @@ export function Report({ id }: { id?: string }) {
             onPress={() => open('report', 'return')}
           />
         ) : null}
-        {!isWithdrawing && failedUnlock ? (
+        {!isWithdrawing && (failedUnlock || remotePendingUnlockRequest || remoteTempLockUnlock) ? (
           <MenuRow
             title="잠금 해제에 실패했어요"
             detail="마지막 잠금 해제 요청의 문제"
@@ -1009,23 +1035,46 @@ export function Report({ id }: { id?: string }) {
               ...(scopedStationId ? { lockedStationId: scopedStationId } : {}),
             };
           }
-        } else if (isUnlock && unlock) {
-          const unlockTenant = extractTenantCodeFromScopedId(
-            unlock.mode === 'resume' ? state.ride?.id : undefined,
-          );
-          if (unlock.mode === 'resume' && state.ride && unlockTenant) {
-            targetTenantId = unlockTenant;
+        } else if (isUnlock && (remotePendingUnlockRequest || remoteTempLockUnlock || unlock)) {
+          if (remotePendingUnlockRequest) {
+            targetTenantId = remotePendingUnlockRequest.slot.tenantId;
+            const coords = await resolveCurrentCoordinates();
+            payload = {
+              reportType: 'USAGE_RETURN',
+              subType: 'UNLOCK_FAIL',
+              unlockTarget: 'RENT_REQUEST',
+              rentRequestId: remotePendingUnlockRequest.request.rentRequestId,
+              ...(description ? { content: description } : {}),
+              ...(coords ? { locationLat: coords.latitude, locationLng: coords.longitude } : {}),
+            };
+          } else if (remoteTempLockUnlock) {
+            targetTenantId = remoteTempLockUnlock.tenantId;
             const coords = await resolveCurrentCoordinates();
             payload = {
               reportType: 'USAGE_RETURN',
               subType: 'UNLOCK_FAIL',
               unlockTarget: 'TEMP_LOCK',
-              rentalId: state.ride.id,
+              rentalId: remoteTempLockUnlock.rentalId,
               ...(description ? { content: description } : {}),
               ...(coords ? { locationLat: coords.latitude, locationLng: coords.longitude } : {}),
             };
+          } else if (unlock) {
+            const unlockTenant = extractTenantCodeFromScopedId(
+              unlock.mode === 'resume' ? effectiveRide?.id : undefined,
+            );
+            if (unlock.mode === 'resume' && effectiveRide && unlockTenant) {
+              targetTenantId = unlockTenant;
+              const coords = await resolveCurrentCoordinates();
+              payload = {
+                reportType: 'USAGE_RETURN',
+                subType: 'UNLOCK_FAIL',
+                unlockTarget: 'TEMP_LOCK',
+                rentalId: effectiveRide.id,
+                ...(description ? { content: description } : {}),
+                ...(coords ? { locationLat: coords.latitude, locationLng: coords.longitude } : {}),
+              };
+            }
           }
-          // NOTE: RENT_REQUEST의 rentRequestId는 rental API 연동(F-RNT-01) 후 state.unlock에 저장될 예정.
         } else if (isFault && faultPart && normalizedBikeNo) {
           targetTenantId = extractTenantCodeFromScopedId(normalizedBikeNo) ?? targetTenantId;
           payload = {

@@ -16,6 +16,16 @@ type ApiSuccessEnvelope<T> = {
   data: T;
 };
 
+export type ApiPage = {
+  nextCursor: string | null;
+  size: number;
+};
+
+export type ApiPagedEnvelope<TItem> = {
+  data: TItem[];
+  page: ApiPage;
+};
+
 type TokenRefreshData = {
   accessToken: string;
   refreshToken: string;
@@ -59,11 +69,11 @@ async function isDeviceOffline(): Promise<boolean> {
   }
 }
 
-async function performFetch<T>(
+async function performFetchEnvelope<TEnvelope extends { data: unknown }>(
   path: string,
   options: ApiRequestOptions,
   accessToken?: string,
-): Promise<T> {
+): Promise<TEnvelope> {
   if (!isApiConfigured()) {
     throw new ApiError({
       status: 0,
@@ -157,7 +167,7 @@ async function performFetch<T>(
     }
 
     if (parsedBody && typeof parsedBody === 'object' && 'data' in parsedBody) {
-      return (parsedBody as ApiSuccessEnvelope<T>).data;
+      return parsedBody as TEnvelope;
     }
 
     throw new ApiError({
@@ -168,6 +178,15 @@ async function performFetch<T>(
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+async function performFetch<T>(
+  path: string,
+  options: ApiRequestOptions,
+  accessToken?: string,
+): Promise<T> {
+  const envelope = await performFetchEnvelope<ApiSuccessEnvelope<T>>(path, options, accessToken);
+  return envelope.data;
 }
 
 /**
@@ -240,9 +259,12 @@ export async function refreshAuthSessionSingleFlight(): Promise<StoredAuthSessio
   return slot.promise;
 }
 
-export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+export async function apiRequestEnvelope<TEnvelope extends { data: unknown }>(
+  path: string,
+  options: ApiRequestOptions = {},
+): Promise<TEnvelope> {
   if (!options.auth) {
-    return performFetch<T>(path, options);
+    return performFetchEnvelope<TEnvelope>(path, options);
   }
 
   let session = getMemoryAuthSession() ?? (await loadAuthSession());
@@ -268,7 +290,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   }
 
   try {
-    return await performFetch<T>(path, options, session.accessToken);
+    return await performFetchEnvelope<TEnvelope>(path, options, session.accessToken);
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
       // Gateway API 2.2: only GWY_TOKEN_EXPIRED warrants token refresh.
@@ -281,10 +303,37 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
         if (!refreshed || getAuthGeneration() !== requestGen) {
           throw error;
         }
-        return performFetch<T>(path, options, refreshed.accessToken);
+        try {
+          return await performFetchEnvelope<TEnvelope>(path, options, refreshed.accessToken);
+        } catch (retryError) {
+          if (
+            retryError instanceof ApiError &&
+            retryError.status === 401 &&
+            retryError.code !== 'GWY_TOKEN_EXPIRED'
+          ) {
+            await clearAuthSessionIfGeneration(requestGen);
+          }
+          throw retryError;
+        }
       }
       await clearAuthSessionIfGeneration(requestGen);
     }
     throw error;
   }
+}
+
+export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+  const envelope = await apiRequestEnvelope<ApiSuccessEnvelope<T>>(path, options);
+  return envelope.data;
+}
+
+export async function apiRequestWithPage<TItem>(
+  path: string,
+  options: ApiRequestOptions = {},
+): Promise<ApiPagedEnvelope<TItem>> {
+  const envelope = await apiRequestEnvelope<{ data: TItem[]; page?: ApiPage }>(path, options);
+  return {
+    data: Array.isArray(envelope.data) ? envelope.data : [],
+    page: envelope.page ?? { nextCursor: null, size: Array.isArray(envelope.data) ? envelope.data.length : 0 },
+  };
 }
