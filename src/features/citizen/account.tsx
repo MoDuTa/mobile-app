@@ -1,6 +1,21 @@
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { StyleSheet, Switch, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Switch, TouchableOpacity, View } from 'react-native';
+import { isBillingApiConfigured, listMyPayments } from '@/features/billing/api';
+import { getBillingPaymentErrorMessage } from '@/features/billing/errors';
+import {
+  encodeRemotePaymentRouteId,
+  formatDecimalWon,
+  formatPaymentDateTime,
+  getPaymentDateRange,
+  PAYMENT_PERIOD_OPTIONS,
+  PAYMENT_REFUND_STATUS_LABELS,
+  PAYMENT_SOURCE_TYPE_LABELS,
+  PAYMENT_STATUS_LABELS,
+  type PaymentPeriodPreset,
+} from '@/features/billing/mappers';
+import type { MyPaymentHistoryItem } from '@/features/billing/types';
+import { getTenantDisplayName } from '@/features/report/tenants';
 import { AuthLogin, ChangePassword, FindLoginId, providerLabels, ResetPassword, SignUp } from './auth';
 import { cityServiceFor } from './city-passes';
 import { cardLabel, paymentName, paymentStatusLabels, paymentTenant } from './pay-model';
@@ -116,22 +131,293 @@ const profileStyles = StyleSheet.create({
   authActionHalf: { flex: 1 },
   section: { paddingTop: 4 },
   sectionTitle: { ...type.label, color: color.muted, paddingBottom: 3 },
+  periodRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  periodChip: {
+    minHeight: 34,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: color.line,
+    backgroundColor: color.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  periodChipActive: { borderColor: color.accent, backgroundColor: color.soft },
+  periodLabel: { ...type.caption, color: color.muted },
+  periodLabelActive: { color: color.accent, fontWeight: '600' },
+  loadingRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  refundRow: { paddingTop: 6, borderTopWidth: 1, borderTopColor: color.line, gap: 4 },
 });
+
+function RemotePaymentHistorySection({ isRestricted }: { isRestricted: boolean }) {
+  const [preset, setPreset] = useState<PaymentPeriodPreset>('3m');
+  const [payments, setPayments] = useState<MyPaymentHistoryItem[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(!isRestricted);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState('');
+  const [reloadSeq, setReloadSeq] = useState(0);
+  const requestSeqRef = useRef(0);
+  const activeRangeRef = useRef<{ from: string; to: string }>(getPaymentDateRange('3m'));
+
+  useEffect(() => {
+    if (isRestricted) return;
+    let active = true;
+    const seq = ++requestSeqRef.current;
+    const range = getPaymentDateRange(preset);
+    activeRangeRef.current = range;
+
+    listMyPayments({ from: range.from, to: range.to, size: 20 })
+      .then((res) => {
+        if (!active || requestSeqRef.current !== seq) return;
+        setPayments(res.data);
+        setNextCursor(res.page.nextCursor);
+        setError('');
+      })
+      .catch((err) => {
+        if (!active || requestSeqRef.current !== seq) return;
+        setPayments([]);
+        setNextCursor(null);
+        setError(getBillingPaymentErrorMessage(err, '결제 내역을 불러오지 못했어요.'));
+      })
+      .finally(() => {
+        if (!active || requestSeqRef.current !== seq) return;
+        setLoadingMore(false);
+        setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isRestricted, preset, reloadSeq]);
+
+  if (isRestricted) {
+    return (
+      <Empty
+        title="결제 내역을 조회할 수 없어요"
+        description="탈퇴 처리 중에는 결제 내역 조회가 제한돼요."
+      />
+    );
+  }
+
+  const handleSelectPreset = (nextPreset: PaymentPeriodPreset) => {
+    if (nextPreset === preset) return;
+    setLoadingMore(false);
+    setLoading(true);
+    setError('');
+    setPreset(nextPreset);
+  };
+
+  const handleReload = () => {
+    setLoadingMore(false);
+    setLoading(true);
+    setError('');
+    setReloadSeq((seq) => seq + 1);
+  };
+
+  const handleLoadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    const seq = requestSeqRef.current;
+    const range = activeRangeRef.current;
+    setLoadingMore(true);
+    try {
+      const res = await listMyPayments({ from: range.from, to: range.to, cursor: nextCursor, size: 20 });
+      if (requestSeqRef.current !== seq) return;
+      setPayments((prev) => {
+        const seen = new Set(prev.map((item) => item.paymentId));
+        return [...prev, ...res.data.filter((item) => !seen.has(item.paymentId))];
+      });
+      setNextCursor(res.page.nextCursor);
+    } catch (err) {
+      if (requestSeqRef.current !== seq) return;
+      setError(getBillingPaymentErrorMessage(err));
+    } finally {
+      if (requestSeqRef.current === seq) {
+        setLoadingMore(false);
+      }
+    }
+  };
+
+  return (
+    <>
+      <View style={profileStyles.periodRow}>
+        {PAYMENT_PERIOD_OPTIONS.map((opt) => {
+          const active = preset === opt.id;
+          return (
+            <TouchableOpacity
+              key={opt.id}
+              activeOpacity={0.78}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              onPress={() => handleSelectPreset(opt.id)}
+              style={[profileStyles.periodChip, active && profileStyles.periodChipActive]}
+            >
+              <Copy style={[profileStyles.periodLabel, active && profileStyles.periodLabelActive]}>
+                {opt.label}
+              </Copy>
+            </TouchableOpacity>
+          );
+        })}
+        <TouchableOpacity
+          activeOpacity={0.78}
+          accessibilityRole="button"
+          onPress={handleReload}
+          style={profileStyles.periodChip}
+        >
+          <Copy style={profileStyles.periodLabel}>새로고침</Copy>
+        </TouchableOpacity>
+      </View>
+
+      {loading ? (
+        <Card>
+          <View style={profileStyles.loadingRow}>
+            <ActivityIndicator color={color.accent} />
+            <TextLine kind="muted">결제 내역을 불러오고 있어요.</TextLine>
+          </View>
+        </Card>
+      ) : error ? (
+        <>
+          <Empty title="결제 내역을 불러오지 못했어요" description={error} />
+          <Button title="다시 불러오기" secondary onPress={handleReload} />
+        </>
+      ) : payments.length > 0 ? (
+        <>
+          {payments.map((item) => {
+            const isMigrated = item.sourceType === 'MIGRATED';
+            const title = item.productName ?? PAYMENT_SOURCE_TYPE_LABELS[item.sourceType];
+            const displayTime = formatPaymentDateTime(
+              item.closedAt ?? item.createdAt,
+              item.closedAtPrecision,
+            );
+            const metaParts = [
+              getTenantDisplayName(item.tenantId),
+              displayTime,
+              formatDecimalWon(item.amount),
+              PAYMENT_STATUS_LABELS[item.status],
+            ].filter(Boolean);
+
+            // API-PAY-03: MIGRATED는 API-PAY-06 호출 시 404이므로 목록 카드로만 표시하고,
+            // cardAmount/mileageAmount가 null이면 0원으로 표시하지 않는다.
+            if (isMigrated) {
+              return (
+                <Card key={item.paymentId}>
+                  <View style={profileStyles.badgeRow}>
+                    <Chip>기존 서비스 결제</Chip>
+                    <Chip tone="plain">{PAYMENT_STATUS_LABELS[item.status]}</Chip>
+                  </View>
+                  <TextLine kind="heading">{title}</TextLine>
+                  <InfoRow label="관할 지자체" value={getTenantDisplayName(item.tenantId)} />
+                  <InfoRow label="결제 일시" value={displayTime} />
+                  <InfoRow label="결제 금액" value={formatDecimalWon(item.amount)} />
+                  {item.legacyMethod ? (
+                    <InfoRow label="결제 수단" value={item.legacyMethod} />
+                  ) : null}
+                  {item.refunds.map((ref, idx) => (
+                    <View key={`${item.paymentId}-ref-${idx}`} style={profileStyles.refundRow}>
+                      <InfoRow
+                        label={`환불 (${PAYMENT_REFUND_STATUS_LABELS[ref.status]})`}
+                        value={formatDecimalWon(ref.amount)}
+                      />
+                      <TextLine kind="muted">
+                        환불 일시:{' '}
+                        {formatPaymentDateTime(
+                          ref.completedAt ?? ref.acceptedAt,
+                          ref.completedAtPrecision,
+                        )}
+                      </TextLine>
+                    </View>
+                  ))}
+                </Card>
+              );
+            }
+
+            return (
+              <Card key={item.paymentId}>
+                <MenuRow
+                  title={title}
+                  detail={metaParts.join(' · ')}
+                  icon="ticket"
+                  onPress={() => open('payment', encodeRemotePaymentRouteId(item.paymentId))}
+                />
+                {item.cardAmount !== null || item.mileageAmount !== null ? (
+                  <TextLine kind="muted">
+                    {[
+                      item.cardAmount !== null ? `카드 ${formatDecimalWon(item.cardAmount)}` : null,
+                      item.mileageAmount !== null
+                        ? `마일리지 ${item.mileageAmount.toLocaleString('ko-KR')}P`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </TextLine>
+                ) : null}
+                {item.refunds.map((ref, idx) => (
+                  <View key={ref.refundId ?? `${item.paymentId}-ref-${idx}`} style={profileStyles.refundRow}>
+                    <InfoRow
+                      label={`환불 (${PAYMENT_REFUND_STATUS_LABELS[ref.status]})`}
+                      value={formatDecimalWon(ref.amount)}
+                    />
+                    {ref.cardCancelAmount !== null || ref.mileageRestoreAmount !== null ? (
+                      <TextLine kind="muted">
+                        {[
+                          ref.cardCancelAmount !== null
+                            ? `카드 취소 ${formatDecimalWon(ref.cardCancelAmount)}`
+                            : null,
+                          ref.mileageRestoreAmount !== null
+                            ? `마일리지 복구 ${ref.mileageRestoreAmount.toLocaleString('ko-KR')}P`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </TextLine>
+                    ) : null}
+                  </View>
+                ))}
+              </Card>
+            );
+          })}
+          {nextCursor ? (
+            <Button title="더 보기" secondary busy={loadingMore} onPress={handleLoadMore} />
+          ) : null}
+        </>
+      ) : (
+        <Empty
+          title="조회 기간에 결제 내역이 없어요"
+          description="다른 기간을 선택하거나 이용권을 구매하면 여기에 표시돼요."
+        />
+      )}
+    </>
+  );
+}
 
 export function Records() {
   const { state } = useCitizen();
   const [billing, setBilling] = useState(false);
+  const isRemotePaymentMode = isBillingApiConfigured() && state.authMode === 'api' && state.member;
   return (
     <Page title="이용·결제 내역">
       <Button secondary title={billing ? '이용 내역 보기' : '결제 내역 보기'} onPress={() => setBilling(!billing)} />
-      {billing ? state.payments.length ? state.payments.map((payment) => {
-        const service = cityServiceFor(paymentTenant(payment));
-        const detail = [service?.city, service?.name, won(payment.amount), paymentStatusLabels[payment.status]].filter(Boolean).join(' · ');
-        return <MenuRow key={payment.id} title={paymentName(payment)} detail={detail} icon="ticket" onPress={() => open(payment.status === 'pending' ? 'checkout' : 'payment', payment.id)} />;
-      })
-        : <Empty title="결제 내역이 없어요" description="체험 주문이 생성되면 여기에 표시돼요." />
-        : state.trips.length ? state.trips.map((trip) => <MenuRow key={trip.id} title={trip.station} detail={new Date(trip.ended).toLocaleDateString('ko-KR') + ' · 자전거 ' + trip.bike} icon="bike" onPress={() => open('result', trip.id)} />)
-          : <Empty title="이용 내역이 없어요" description="체험 대여를 반납하면 여기에 표시돼요." />}
+      {billing ? (
+        isRemotePaymentMode ? (
+          <RemotePaymentHistorySection
+            isRestricted={state.sessionType === 'PROCESSING_RESTRICTED'}
+          />
+        ) : state.payments.length ? (
+          state.payments.map((payment) => {
+            const service = cityServiceFor(paymentTenant(payment));
+            const detail = [service?.city, service?.name, won(payment.amount), paymentStatusLabels[payment.status]].filter(Boolean).join(' · ');
+            return <MenuRow key={payment.id} title={paymentName(payment)} detail={detail} icon="ticket" onPress={() => open(payment.status === 'pending' ? 'checkout' : 'payment', payment.id)} />;
+          })
+        ) : (
+          <Empty title="결제 내역이 없어요" description="체험 주문이 생성되면 여기에 표시돼요." />
+        )
+      ) : state.trips.length ? (
+        state.trips.map((trip) => <MenuRow key={trip.id} title={trip.station} detail={new Date(trip.ended).toLocaleDateString('ko-KR') + ' · 자전거 ' + trip.bike} icon="bike" onPress={() => open('result', trip.id)} />)
+      ) : (
+        <Empty title="이용 내역이 없어요" description="체험 대여를 반납하면 여기에 표시돼요." />
+      )}
     </Page>
   );
 }
