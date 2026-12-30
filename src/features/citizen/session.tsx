@@ -1,6 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Network from 'expo-network';
 import { router } from 'expo-router';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type Context as ReactContext, type ReactNode } from 'react';
+import { AppState } from 'react-native';
 import { getMyAccount } from '@/features/account/api';
 import { performCitizenApiLogout, type CitizenApiLogoutOutcome } from '@/features/account/session-adapter';
 import type { MyAccountResponse } from '@/features/account/types';
@@ -9,7 +11,7 @@ import {
   fetchCurrentRentalState,
   flushPendingDeviceEvidences,
 } from '@/features/rental/api';
-import { clearEvidenceQueue } from '@/features/rental/evidence-queue';
+import { clearEvidenceQueue, getNextEvidenceRetryDelayMs } from '@/features/rental/evidence-queue';
 import { clearRentalSessionKey } from '@/features/rental/session-key-store';
 import type { CurrentRentalState } from '@/features/rental/types';
 import { isApiConfigured } from '@/lib/api/config';
@@ -595,14 +597,48 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!isApiAuthenticated) return;
     let active = true;
-    const requestGen = getAuthGeneration();
-    void flushPendingDeviceEvidences();
-    void fetchCurrentRentalState().then((next) => {
-      if (!active || getAuthGeneration() !== requestGen) return;
-      setRemoteRental(next);
+    let evidenceTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const scheduleEvidenceFlush = async () => {
+      if (evidenceTimer) {
+        clearTimeout(evidenceTimer);
+        evidenceTimer = undefined;
+      }
+      await flushPendingDeviceEvidences();
+      if (!active) return;
+      const delayMs = await getNextEvidenceRetryDelayMs();
+      if (!active || delayMs === null) return;
+      evidenceTimer = setTimeout(() => {
+        void scheduleEvidenceFlush();
+      }, delayMs);
+    };
+
+    const syncRemoteRental = () => {
+      const requestGen = getAuthGeneration();
+      void scheduleEvidenceFlush();
+      void fetchCurrentRentalState().then((next) => {
+        if (!active || getAuthGeneration() !== requestGen) return;
+        setRemoteRental(next);
+      });
+    };
+
+    syncRemoteRental();
+    const appStateSub = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState === 'active') {
+        syncRemoteRental();
+      }
     });
+    const networkSub = Network.addNetworkStateListener((netState) => {
+      if (netState.isConnected && netState.isInternetReachable !== false) {
+        void scheduleEvidenceFlush();
+      }
+    });
+
     return () => {
       active = false;
+      if (evidenceTimer) clearTimeout(evidenceTimer);
+      appStateSub.remove();
+      networkSub.remove();
     };
   }, [isApiAuthenticated]);
 

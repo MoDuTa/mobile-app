@@ -9,9 +9,9 @@ import type {
 
 /**
  * S2 단말 증거 전달(API-RNT-04) 오프라인·DEFERRED 재전송 큐
- * - `ACCEPTED` / `DISCARDED` 응답을 받은 증거는 즉시 삭제
- * - `DEFERRED` 응답은 1분(안) 뒤 재전송 대상으로 유지
- * - 네트워크·5xx 실패 시 큐에 유지해 다음 연결 시 재전송
+ * - 모든 스토리지 읽기/쓰기를 직렬화해 재전송 중 신규 적재된 증거가 덮어쓰이지 않도록 보호한다.
+ * - `clearEvidenceQueue()` 시 세대 번호를 올려 로그아웃 중 진행 중이던 flush가 큐를 되살리지 못하게 한다.
+ * - `ACCEPTED` / `DISCARDED` 응답을 받은 증거는 즉시 삭제, `DEFERRED`는 1분(안) 뒤 재전송 대상으로 유지한다.
  */
 
 export type QueuedDeviceEvidence = {
@@ -28,7 +28,19 @@ const QUEUE_STORAGE_KEY = 'moduta_rental_evidence_queue_v1';
 const DEFERRED_RETRY_DELAY_MS = 60_000;
 const MAX_BATCH_SIZE = 50;
 
-export async function loadEvidenceQueue(): Promise<QueuedDeviceEvidence[]> {
+let queueOpChain: Promise<unknown> = Promise.resolve();
+let queueGeneration = 0;
+
+function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
+  const next = queueOpChain.then(fn, fn);
+  queueOpChain = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+async function readQueueRaw(): Promise<QueuedDeviceEvidence[]> {
   try {
     const raw = await AsyncStorage.getItem(QUEUE_STORAGE_KEY);
     if (!raw) return [];
@@ -52,7 +64,7 @@ export async function loadEvidenceQueue(): Promise<QueuedDeviceEvidence[]> {
   }
 }
 
-async function saveEvidenceQueue(items: QueuedDeviceEvidence[]): Promise<void> {
+async function writeQueueRaw(items: QueuedDeviceEvidence[]): Promise<void> {
   try {
     if (items.length === 0) {
       await AsyncStorage.removeItem(QUEUE_STORAGE_KEY);
@@ -64,6 +76,17 @@ async function saveEvidenceQueue(items: QueuedDeviceEvidence[]): Promise<void> {
   }
 }
 
+export async function loadEvidenceQueue(): Promise<QueuedDeviceEvidence[]> {
+  return runSerialized(readQueueRaw);
+}
+
+export async function getNextEvidenceRetryDelayMs(): Promise<number | null> {
+  const queue = await loadEvidenceQueue();
+  if (queue.length === 0) return null;
+  const earliest = queue.reduce((min, item) => Math.min(min, item.nextRetryAt), queue[0].nextRetryAt);
+  return Math.max(1_000, earliest - Date.now());
+}
+
 export async function enqueueDeviceEvidence(params: {
   tenantId: string;
   bikeNo: string;
@@ -71,38 +94,43 @@ export async function enqueueDeviceEvidence(params: {
   blob: SignedPayloadBlob;
   retryDelayMs?: number;
 }): Promise<QueuedDeviceEvidence> {
-  const existing = await loadEvidenceQueue();
-  const duplicate = existing.find(
-    (item) =>
-      item.tenantId === params.tenantId &&
-      item.bikeNo === params.bikeNo &&
-      item.kind === params.kind &&
-      item.signedPayload === params.blob.signedPayload &&
-      item.signature === params.blob.signature,
-  );
-  if (duplicate) {
-    return duplicate;
-  }
+  return runSerialized(async () => {
+    const existing = await readQueueRaw();
+    const duplicate = existing.find(
+      (item) =>
+        item.tenantId === params.tenantId &&
+        item.bikeNo === params.bikeNo &&
+        item.kind === params.kind &&
+        item.signedPayload === params.blob.signedPayload &&
+        item.signature === params.blob.signature,
+    );
+    if (duplicate) {
+      return duplicate;
+    }
 
-  const entry: QueuedDeviceEvidence = {
-    clientRef: `ev-${createUuid().slice(0, 32)}`,
-    tenantId: params.tenantId,
-    bikeNo: params.bikeNo,
-    kind: params.kind,
-    signedPayload: params.blob.signedPayload,
-    signature: params.blob.signature,
-    nextRetryAt: Date.now() + (params.retryDelayMs ?? 0),
-  };
-  await saveEvidenceQueue([...existing, entry]);
-  return entry;
+    const entry: QueuedDeviceEvidence = {
+      clientRef: `ev-${createUuid().slice(0, 32)}`,
+      tenantId: params.tenantId,
+      bikeNo: params.bikeNo,
+      kind: params.kind,
+      signedPayload: params.blob.signedPayload,
+      signature: params.blob.signature,
+      nextRetryAt: Date.now() + (params.retryDelayMs ?? 0),
+    };
+    await writeQueueRaw([...existing, entry]);
+    return entry;
+  });
 }
 
 export async function clearEvidenceQueue(): Promise<void> {
-  try {
-    await AsyncStorage.removeItem(QUEUE_STORAGE_KEY);
-  } catch {
-    // Ignore cleanup errors.
-  }
+  queueGeneration += 1;
+  await runSerialized(async () => {
+    try {
+      await AsyncStorage.removeItem(QUEUE_STORAGE_KEY);
+    } catch {
+      // Ignore cleanup errors.
+    }
+  });
 }
 
 export async function flushEvidenceQueue(
@@ -113,17 +141,13 @@ export async function flushEvidenceQueue(
   }) => Promise<SubmitDeviceEvidencesResponse>,
   options?: { force?: boolean },
 ): Promise<void> {
-  const queue = await loadEvidenceQueue();
-  if (queue.length === 0) return;
+  const startGen = queueGeneration;
+  const snapshot = await runSerialized(readQueueRaw);
+  if (snapshot.length === 0) return;
 
   const now = Date.now();
-  const remaining = new Map<string, QueuedDeviceEvidence>(
-    queue.map((item) => [item.clientRef, item]),
-  );
-
-  // Group due items by tenantId + bikeNo
   const dueByBike = new Map<string, QueuedDeviceEvidence[]>();
-  for (const item of queue) {
+  for (const item of snapshot) {
     if (!options?.force && item.nextRetryAt > now) continue;
     const key = `${item.tenantId}|${item.bikeNo}`;
     const list = dueByBike.get(key) ?? [];
@@ -131,8 +155,14 @@ export async function flushEvidenceQueue(
     dueByBike.set(key, list);
   }
 
+  if (dueByBike.size === 0) return;
+
+  const removeRefs = new Set<string>();
+  const deferredNextRetry = new Map<string, number>();
+
   for (const group of dueByBike.values()) {
     for (let i = 0; i < group.length; i += MAX_BATCH_SIZE) {
+      if (queueGeneration !== startGen) return;
       const batch = group.slice(i, i + MAX_BATCH_SIZE);
       const { tenantId, bikeNo } = batch[0];
       try {
@@ -148,22 +178,29 @@ export async function flushEvidenceQueue(
         });
         for (const outcome of res.results) {
           if (outcome.result === 'ACCEPTED' || outcome.result === 'DISCARDED') {
-            remaining.delete(outcome.clientRef);
+            removeRefs.add(outcome.clientRef);
           } else if (outcome.result === 'DEFERRED') {
-            const current = remaining.get(outcome.clientRef);
-            if (current) {
-              remaining.set(outcome.clientRef, {
-                ...current,
-                nextRetryAt: Date.now() + DEFERRED_RETRY_DELAY_MS,
-              });
-            }
+            deferredNextRetry.set(outcome.clientRef, Date.now() + DEFERRED_RETRY_DELAY_MS);
           }
         }
       } catch {
-        // Keep items in queue for the next retry when network/server recovers.
+        // Keep items in queue for next retry when network/server recovers.
       }
     }
   }
 
-  await saveEvidenceQueue(Array.from(remaining.values()));
+  if (removeRefs.size === 0 && deferredNextRetry.size === 0) return;
+
+  await runSerialized(async () => {
+    // 로그아웃 등으로 큐가 비워졌으면 이전 flush 결과를 되돌려 쓰지 않는다.
+    if (queueGeneration !== startGen) return;
+    const latest = await readQueueRaw();
+    const merged: QueuedDeviceEvidence[] = [];
+    for (const item of latest) {
+      if (removeRefs.has(item.clientRef)) continue;
+      const retryAt = deferredNextRetry.get(item.clientRef);
+      merged.push(retryAt !== undefined ? { ...item, nextRetryAt: retryAt } : item);
+    }
+    await writeQueueRaw(merged);
+  });
 }

@@ -77,6 +77,7 @@ async function probeVerifiedCandidate(params: {
   permitToken: SignedPayloadBlob;
   devicePublicKeys: readonly string[];
   attemptDeadlineAt: string | null;
+  expectedRequestId?: string;
   reportMismatchRentRequestId?: string;
   transport: DeviceTransport;
 }): Promise<ProbeResult> {
@@ -115,13 +116,21 @@ async function probeVerifiedCandidate(params: {
       const parsed = parseSignedJsonPayload<ParsedDeviceResponsePayload>(
         tokenRes.deviceResponse.signedPayload,
       );
-      if (sigValid && parsed && parsed.bikeNo === params.bikeNo) {
-        return {
-          kind: 'verified',
-          candidate,
-          deviceResponse: tokenRes.deviceResponse,
-          sealedRecords: tokenRes.sealedRecords,
-        };
+      if (sigValid) {
+        // S1 E1: 서명이 유효하지만 자전거 번호나 요청 번호가 다르면 서명 불일치(API-RNT-05)로 세지 않고 다음 후보로 넘어간다.
+        const matchesBike = Boolean(parsed && parsed.bikeNo === params.bikeNo);
+        const matchesRequest = Boolean(
+          !params.expectedRequestId || (parsed && parsed.requestId === params.expectedRequestId),
+        );
+        if (matchesBike && matchesRequest) {
+          return {
+            kind: 'verified',
+            candidate,
+            deviceResponse: tokenRes.deviceResponse,
+            sealedRecords: tokenRes.sealedRecords,
+          };
+        }
+        break;
       }
 
       lastFailedResponse = tokenRes.deviceResponse;
@@ -234,14 +243,55 @@ export async function executeRemoteRentFlow(
   let reissueCount = 0;
   let hasApprovedOnce = false;
   let firstApprovalInvalidRetries = 0;
+  let lastNotExecutedProof: SignedPayloadBlob | null = null;
 
-  for (let round = 0; round < 5; round += 1) {
+  const flushDeferredNotExecutedProof = async () => {
+    if (!lastNotExecutedProof) return;
+    const proofToSend = lastNotExecutedProof;
+    lastNotExecutedProof = null;
+    await deliverDeviceEvidenceReliable({
+      tenantId,
+      bikeNo,
+      kind: 'NOT_EXECUTED_PROOF',
+      blob: proofToSend,
+    });
+  };
+
+  const tryAutoRecheckReissue = async (): Promise<'reissued' | 'retry-same-token' | 'closed'> => {
+    if (reissueCount >= 3 || !isBeforeDeadline(attemptDeadlineAt)) {
+      await flushDeferredNotExecutedProof();
+      return 'closed';
+    }
+    try {
+      const reissued = await reissuePermitToken(tenantId, rentRequestId);
+      currentPermitToken = reissued.permitToken;
+      attemptDeadlineAt = reissued.attemptDeadlineAt;
+      reissueCount += 1;
+      return 'reissued';
+    } catch (reissueErr) {
+      if (isApiError(reissueErr) && reissueErr.code === 'RNT_TEMPORARILY_UNAVAILABLE') {
+        // API-RNT-02: 중앙 자리 잡기 미기록 503 시 기존 허가 토큰으로 승인 재시도
+        return 'retry-same-token';
+      }
+      await flushDeferredNotExecutedProof();
+      return 'closed';
+    }
+  };
+
+  for (let round = 0; round < 6; round += 1) {
     if (!isBeforeDeadline(attemptDeadlineAt)) {
-      return {
-        kind: 'error',
-        code: 'RNT_TICKET_EXPIRED',
-        message: '대여 시도 시간이 지났어요. QR부터 다시 시도해 주세요.',
-      };
+      await flushDeferredNotExecutedProof();
+      return hasApprovedOnce
+        ? {
+            kind: 'pending',
+            rentRequestId,
+            message: '대여 시도 시간이 지났어요. 대여 결과 화면에서 상태를 확인해 주세요.',
+          }
+        : {
+            kind: 'error',
+            code: 'RNT_TICKET_EXPIRED',
+            message: '대여 시도 시간이 지났어요. QR부터 다시 시도해 주세요.',
+          };
     }
 
     let probe: ProbeResult;
@@ -252,20 +302,30 @@ export async function executeRemoteRentFlow(
         permitToken: currentPermitToken,
         devicePublicKeys: ticket.devicePublicKeys,
         attemptDeadlineAt,
+        expectedRequestId: rentRequestId,
         reportMismatchRentRequestId: rentRequestId,
         transport,
       });
     } catch (err) {
+      await flushDeferredNotExecutedProof();
       return { kind: 'error', message: getRentalErrorMessage(err) };
     }
 
     if (probe.kind === 'no-device') {
-      return {
-        kind: 'error',
-        message: '근처 자전거 단말과 연결하지 못했어요. 자전거 가까이에서 다시 시도해 주세요.',
-      };
+      await flushDeferredNotExecutedProof();
+      return hasApprovedOnce
+        ? {
+            kind: 'pending',
+            rentRequestId,
+            message: '자전거 단말 응답을 확인하지 못했어요. 대여 결과를 확인해 주세요.',
+          }
+        : {
+            kind: 'error',
+            message: '근처 자전거 단말과 연결하지 못했어요. 자전거 가까이에서 다시 시도해 주세요.',
+          };
     }
     if (probe.kind === 'signature-mismatch') {
+      await flushDeferredNotExecutedProof();
       return {
         kind: 'error',
         message: probe.recheckMatch
@@ -274,17 +334,35 @@ export async function executeRemoteRentFlow(
       };
     }
 
-    // 승인 요청 직전 슬롯 캐시 기록(중앙 503 폴백 대비)
+    // 승인 요청 직전 슬롯 캐시 기록(중앙 503 폴백 및 실패 결과 확인 대비)
     await saveCachedActiveSlot({ tenantId, rentRequestId });
 
     let approval;
     try {
-      approval = await approveRentRequest({
-        tenantId,
-        rentRequestId,
-        deviceResponse: probe.deviceResponse,
-        sealedRecords: probe.sealedRecords,
-      });
+      try {
+        approval = await approveRentRequest({
+          tenantId,
+          rentRequestId,
+          deviceResponse: probe.deviceResponse,
+          sealedRecords: probe.sealedRecords,
+        });
+      } catch (firstApproveErr) {
+        // 승인 응답을 못 받은(통신/시간 초과) 경우 같은 deviceResponse로 1회 재전송해 저장된 허가값을 받는다.
+        if (
+          isApiError(firstApproveErr) &&
+          (firstApproveErr.isNetworkError || firstApproveErr.isTimeout) &&
+          isBeforeDeadline(attemptDeadlineAt)
+        ) {
+          approval = await approveRentRequest({
+            tenantId,
+            rentRequestId,
+            deviceResponse: probe.deviceResponse,
+            sealedRecords: probe.sealedRecords,
+          });
+        } else {
+          throw firstApproveErr;
+        }
+      }
     } catch (err) {
       // D-RNT-194: sealedRecords를 함께 보냈으면 승인 결과와 무관하게 API-RNT-04로 전달
       if (probe.sealedRecords) {
@@ -298,20 +376,25 @@ export async function executeRemoteRentFlow(
 
       if (isApiError(err)) {
         // D-RNT-194: 409 RNT_ATTEMPT_CLOSED + 열림 증거 포함 시 API-RNT-04로 전달
-        if (
-          err.code === 'RNT_ATTEMPT_CLOSED' &&
-          hasOpenEvidenceForRequest(probe.deviceResponse, rentRequestId)
-        ) {
-          await deliverDeviceEvidenceReliable({
-            tenantId,
-            bikeNo,
-            kind: 'DEVICE_RESPONSE',
-            blob: probe.deviceResponse,
-          });
+        if (err.code === 'RNT_ATTEMPT_CLOSED') {
+          await flushDeferredNotExecutedProof();
+          if (hasOpenEvidenceForRequest(probe.deviceResponse, rentRequestId)) {
+            await deliverDeviceEvidenceReliable({
+              tenantId,
+              bikeNo,
+              kind: 'DEVICE_RESPONSE',
+              blob: probe.deviceResponse,
+            });
+            return {
+              kind: 'pending',
+              rentRequestId,
+              message: '열림 기록을 서버에 전달했어요. 대여 결과를 확인해 주세요.',
+            };
+          }
           return {
             kind: 'pending',
             rentRequestId,
-            message: '열림 기록을 서버에 전달했어요. 대여 결과를 확인해 주세요.',
+            message: getRentalErrorMessage(err),
           };
         }
 
@@ -323,29 +406,18 @@ export async function executeRemoteRentFlow(
             firstApprovalInvalidRetries += 1;
             continue;
           }
-          if (hasApprovedOnce && reissueCount < 3) {
-            try {
-              const reissued = await reissuePermitToken(tenantId, rentRequestId);
-              currentPermitToken = reissued.permitToken;
-              attemptDeadlineAt = reissued.attemptDeadlineAt;
-              reissueCount += 1;
+          if (hasApprovedOnce) {
+            const nextStep = await tryAutoRecheckReissue();
+            if (nextStep !== 'closed') {
               continue;
-            } catch (reissueErr) {
-              if (isApiError(reissueErr) && reissueErr.code === 'RNT_TEMPORARILY_UNAVAILABLE') {
-                // API-RNT-02: 중앙 자리 잡기 미기록 503 시 기존 허가 토큰으로 승인 재시도
-                continue;
-              }
-              return {
-                kind: 'error',
-                code: isApiError(reissueErr) ? reissueErr.code : undefined,
-                message: getRentalErrorMessage(reissueErr),
-              };
             }
           }
         }
 
+        await flushDeferredNotExecutedProof();
         return { kind: 'error', code: err.code, message: getRentalErrorMessage(err) };
       }
+      await flushDeferredNotExecutedProof();
       return { kind: 'error', message: getRentalErrorMessage(err) };
     }
 
@@ -353,6 +425,7 @@ export async function executeRemoteRentFlow(
     attemptDeadlineAt = approval.attemptDeadlineAt;
 
     if (approval.result === 'CONFIRMED') {
+      lastNotExecutedProof = null;
       if (probe.sealedRecords) {
         await deliverDeviceEvidenceReliable({
           tenantId,
@@ -383,24 +456,14 @@ export async function executeRemoteRentFlow(
       sessionKey: approval.sessionKey,
     });
 
-    // D-RNT-194: 200 PERMIT_ISSUED면 허가값을 단말에 먼저 전달한 뒤 sealedRecords를 API-RNT-04로 전달
-    let delivery;
+    // D-RNT-194 + F-RNT-01 A1: 200 PERMIT_ISSUED면 허가값을 단말에 먼저 전달(3초 제한)한 뒤 sealedRecords를 전달
+    let delivery = null;
     try {
-      delivery = await transport.deliverPermit(probe.candidate.candidateId, approval.permit);
+      delivery = await transport.deliverPermit(probe.candidate.candidateId, approval.permit, {
+        timeoutMs: 3_000,
+      });
     } catch {
-      if (probe.sealedRecords) {
-        await deliverDeviceEvidenceReliable({
-          tenantId,
-          bikeNo,
-          kind: 'SEALED_RECORDS',
-          blob: probe.sealedRecords,
-        });
-      }
-      return {
-        kind: 'pending',
-        rentRequestId,
-        message: '잠금장치 응답을 확인하지 못했어요. 대여 결과를 확인해 주세요.',
-      };
+      delivery = null;
     }
 
     if (probe.sealedRecords) {
@@ -412,7 +475,8 @@ export async function executeRemoteRentFlow(
       });
     }
 
-    if (delivery.result === 'OK' && delivery.unlockResult) {
+    if (delivery?.result === 'OK' && delivery.unlockResult) {
+      lastNotExecutedProof = null;
       const evRes = await deliverDeviceEvidenceReliable({
         tenantId,
         bikeNo,
@@ -443,46 +507,37 @@ export async function executeRemoteRentFlow(
       };
     }
 
-    if (delivery.result === 'NOT_EXECUTED' && delivery.notExecutedProof) {
-      await deliverDeviceEvidenceReliable({
-        tenantId,
-        bikeNo,
-        kind: 'NOT_EXECUTED_PROOF',
-        blob: delivery.notExecutedProof,
-      });
-      if (reissueCount < 3 && isBeforeDeadline(attemptDeadlineAt)) {
-        try {
-          const reissued = await reissuePermitToken(tenantId, rentRequestId);
-          currentPermitToken = reissued.permitToken;
-          attemptDeadlineAt = reissued.attemptDeadlineAt;
-          reissueCount += 1;
-          continue;
-        } catch (reissueErr) {
-          if (isApiError(reissueErr) && reissueErr.code === 'RNT_TEMPORARILY_UNAVAILABLE') {
-            continue;
-          }
-        }
-      }
-      return {
-        kind: 'pending',
-        rentRequestId,
-        message: '허가값 전달 시간이 지나 잠금이 열리지 않았어요. 대여 결과를 확인해 주세요.',
-      };
+    // F-RNT-01 A1 + MoDuTa/backend#660:
+    // NOT_EXECUTED 증명은 먼저 보내지 않고 보관한 채 자동 재확인(API-RNT-02)을 먼저 진행한다.
+    // NO_RESPONSE / REJECTED / 3초 응답 미수신도 동일하게 자동 재확인을 진행한다.
+    if (delivery?.result === 'NOT_EXECUTED' && delivery.notExecutedProof) {
+      lastNotExecutedProof = delivery.notExecutedProof;
+    }
+
+    const nextStep = await tryAutoRecheckReissue();
+    if (nextStep !== 'closed') {
+      continue;
     }
 
     return {
       kind: 'pending',
       rentRequestId,
-      message: '잠금장치에서 응답을 받지 못했어요. 대여 결과를 확인해 주세요.',
+      message:
+        delivery?.result === 'NOT_EXECUTED'
+          ? '허가값 전달 시간이 지나 잠금이 열리지 않았어요. 대여 결과를 확인해 주세요.'
+          : '잠금장치에서 응답을 확인하지 못했어요. 대여 결과를 확인해 주세요.',
     };
   }
 
+  await flushDeferredNotExecutedProof();
   return {
     kind: 'pending',
     rentRequestId,
     message: '잠금 해제를 확인하고 있어요. 대여 결과 화면에서 상태를 확인해 주세요.',
   };
 }
+
+const pendingTempUnlockProofByRental = new Map<string, string>();
 
 export type TempUnlockFlowOutcome =
   | { kind: 'unlocked'; message: string }
@@ -501,12 +556,19 @@ export async function executeTempUnlockFlow(
 
   // 1. 기본 경로: 앱이 보관한 세션 키로 API-SIM-15(TEMP_UNLOCK)
   if (storedKey) {
-    const proofResult = createSessionRequestProof({
-      sessionKeyBase64: storedKey.sessionKey,
-      requestType: 'TEMP_UNLOCK',
-      rentalId: params.rentalId,
-    });
-    if (proofResult) {
+    // API-SIM-15: 직전 요청이 응답 없이 끝났으면 새 난수를 만들지 않고 같은 proof를 다시 보낸다.
+    const existingProof = pendingTempUnlockProofByRental.get(params.rentalId);
+    const proofValue =
+      existingProof ??
+      createSessionRequestProof({
+        sessionKeyBase64: storedKey.sessionKey,
+        requestType: 'TEMP_UNLOCK',
+        rentalId: params.rentalId,
+      })?.proof ??
+      null;
+
+    if (proofValue) {
+      pendingTempUnlockProofByRental.set(params.rentalId, proofValue);
       let candidates: DeviceCandidate[];
       try {
         candidates = await transport.findCandidates(params.bikeNo);
@@ -522,13 +584,15 @@ export async function executeTempUnlockFlow(
             candidateId: candidate.candidateId,
             requestType: 'TEMP_UNLOCK',
             rentalId: params.rentalId,
-            proof: proofResult.proof,
+            proof: proofValue,
           });
         } catch (err) {
+          // 응답 미수신 시 같은 proof를 유지해 재시도할 수 있게 한다.
           return { kind: 'error', message: getRentalErrorMessage(err) };
         }
 
         if (res.result === 'OK' && res.evidence) {
+          pendingTempUnlockProofByRental.delete(params.rentalId);
           await deliverDeviceEvidenceReliable({
             tenantId: params.tenantId,
             bikeNo: params.bikeNo,
@@ -546,11 +610,13 @@ export async function executeTempUnlockFlow(
         }
 
         if (res.result === 'NO_SESSION' || res.result === 'SESSION_EXPIRED') {
+          pendingTempUnlockProofByRental.delete(params.rentalId);
           fallbackReason = 'NO_SESSION';
           needFallback = true;
           break;
         }
         if (res.result === 'REJECTED') {
+          pendingTempUnlockProofByRental.delete(params.rentalId);
           fallbackReason = 'KEY_LOST';
           needFallback = true;
           break;
@@ -558,6 +624,7 @@ export async function executeTempUnlockFlow(
       }
 
       if (!needFallback) {
+        // NO_RESPONSE 등으로 응답을 못 받은 경우 같은 proof를 유지한다.
         return {
           kind: 'error',
           message: '근처 자전거 단말과 연결하지 못했어요. 자전거 가까이에서 다시 시도해 주세요.',
@@ -586,6 +653,7 @@ export async function executeTempUnlockFlow(
         permitToken: ticket.permitToken,
         devicePublicKeys: ticket.devicePublicKeys,
         attemptDeadlineAt: ticket.attemptDeadlineAt,
+        expectedRequestId: ticket.unlockRequestId,
         transport,
       });
       if (probe.kind !== 'verified') {
@@ -702,18 +770,22 @@ export type AuxiliaryReturnCheckOutcome =
   | { kind: 'no-evidence'; message: string };
 
 /**
- * F-RNT-03 A2 · 보조 반납 확인
+ * F-RNT-03 A2 / E5 · 보조 반납 확인
  * 세션 키로 단말의 마지막 LOCK_RESULT를 받아 API-RNT-04로 전달한다.
+ * 반납이 확인되지 않았거나 단말 응답·서버 전달에 실패한 경우 아직 반납되지 않았음을 명확히 안내한다.
  */
 export async function executeAuxiliaryReturnCheck(
   params: { tenantId: string; rentalId: string; bikeNo: string },
   transport: DeviceTransport = defaultDeviceTransport,
 ): Promise<AuxiliaryReturnCheckOutcome> {
+  const NOT_CONFIRMED_MESSAGE =
+    '아직 반납이 확인되지 않았어요. 뒷바퀴 잠금 레버를 끝까지 내렸는지 확인하거나 "반납 확인이 안 돼요"로 신고해 주세요.';
+
   const storedKey = await loadRentalSessionKey(params.rentalId);
   if (!storedKey) {
     return {
       kind: 'no-evidence',
-      message: '단말 세션 키가 없어 서버 반납 상태를 바로 확인했어요.',
+      message: NOT_CONFIRMED_MESSAGE,
     };
   }
 
@@ -723,7 +795,7 @@ export async function executeAuxiliaryReturnCheck(
     rentalId: params.rentalId,
   });
   if (!proofResult) {
-    return { kind: 'no-evidence', message: '서버 반납 상태를 확인했어요.' };
+    return { kind: 'no-evidence', message: NOT_CONFIRMED_MESSAGE };
   }
 
   try {
@@ -742,13 +814,20 @@ export async function executeAuxiliaryReturnCheck(
           kind: res.evidenceKind ?? 'EVENT',
           blob: res.evidence,
         });
-        if (evRes?.isLockIncomplete) {
+        if (!evRes) {
+          return {
+            kind: 'no-evidence',
+            message:
+              '네트워크 연결이 원활하지 않아 잠금 기록을 보관했어요. 아직 반납이 확인되지 않았으니 잠시 후 다시 확인하거나 신고해 주세요.',
+          };
+        }
+        if (evRes.isLockIncomplete) {
           return {
             kind: 'lock-incomplete',
             message: '잠금이 완료되지 않았어요. 뒷바퀴 잠금 레버를 끝까지 내려 주세요.',
           };
         }
-        if (evRes?.returnDenyReason) {
+        if (evRes.returnDenyReason) {
           return {
             kind: 'return-denied',
             reason: evRes.returnDenyReason,
@@ -757,19 +836,19 @@ export async function executeAuxiliaryReturnCheck(
               '이 위치에서는 반납할 수 없어요. 등록된 대여소 안에서 다시 확인해 주세요.',
           };
         }
-        if (evRes?.rental?.status === 'ENDED') {
+        if (evRes.rental?.status === 'ENDED') {
           await clearRentalSessionKey(params.rentalId);
           return { kind: 'returned', rental: evRes.rental };
         }
         return {
           kind: 'no-evidence',
-          message: '잠금 기록을 서버에 전달했어요. 반납 결과를 확인해 주세요.',
+          message: NOT_CONFIRMED_MESSAGE,
         };
       }
     }
   } catch {
-    // Fall back to server status check.
+    // Fall through to not-confirmed guidance.
   }
 
-  return { kind: 'no-evidence', message: '서버 반납 상태를 확인했어요.' };
+  return { kind: 'no-evidence', message: NOT_CONFIRMED_MESSAGE };
 }

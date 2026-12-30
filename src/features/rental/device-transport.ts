@@ -22,6 +22,7 @@ export interface DeviceTransport {
   deliverPermit(
     candidateId: string,
     permit: SignedPayloadBlob,
+    options?: { timeoutMs?: number },
   ): Promise<DevicePermitDeliveryResponse>;
   sendSessionRequest(params: {
     candidateId: string;
@@ -63,6 +64,7 @@ export class SimulatorDeviceTransport implements DeviceTransport {
   async deliverPermit(
     candidateId: string,
     permit: SignedPayloadBlob,
+    options?: { timeoutMs?: number },
   ): Promise<DevicePermitDeliveryResponse> {
     const encodedId = encodeURIComponent(candidateId.trim());
     return apiRequest<DevicePermitDeliveryResponse>(
@@ -70,6 +72,7 @@ export class SimulatorDeviceTransport implements DeviceTransport {
       {
         method: 'POST',
         auth: true,
+        timeoutMs: options?.timeoutMs,
         body: { permit },
       },
     );

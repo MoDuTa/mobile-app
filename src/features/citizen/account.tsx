@@ -164,6 +164,7 @@ export function Records() {
   const [loadingRides, setLoadingRides] = useState(isRemoteHistoryMode);
   const [loadingMore, setLoadingMore] = useState(false);
   const [ridesError, setRidesError] = useState('');
+  const [loadMoreError, setLoadMoreError] = useState('');
   const [reloadSeq, setReloadSeq] = useState(0);
   const requestSeqRef = useRef(0);
 
@@ -179,6 +180,7 @@ export function Records() {
         setRemoteRides(res.data);
         setNextCursor(res.page.nextCursor);
         setRidesError('');
+        setLoadMoreError('');
       })
       .catch((err) => {
         if (!active || requestSeqRef.current !== seq) return;
@@ -202,6 +204,7 @@ export function Records() {
     setLoadingMore(false);
     setLoadingRides(true);
     setRidesError('');
+    setLoadMoreError('');
     setPeriodPreset(preset);
   };
 
@@ -209,6 +212,7 @@ export function Records() {
     setLoadingMore(false);
     setLoadingRides(true);
     setRidesError('');
+    setLoadMoreError('');
     setReloadSeq((seq) => seq + 1);
   };
 
@@ -217,6 +221,7 @@ export function Records() {
     const seq = requestSeqRef.current;
     const range = getRideHistoryDateRange(periodPreset);
     setLoadingMore(true);
+    setLoadMoreError('');
     try {
       const res = await listMyRides({
         from: range.from,
@@ -233,7 +238,7 @@ export function Records() {
       setNextCursor(res.page.nextCursor);
     } catch (err) {
       if (requestSeqRef.current !== seq) return;
-      setRidesError(getRentalErrorMessage(err, '추가 이용 내역을 불러오지 못했어요.'));
+      setLoadMoreError(getRentalErrorMessage(err, '추가 이용 내역을 불러오지 못했어요.'));
     } finally {
       if (requestSeqRef.current === seq) {
         setLoadingMore(false);
@@ -365,9 +370,12 @@ export function Records() {
                   />
                 );
               })}
+              {loadMoreError ? (
+                <TextLine kind="danger">{loadMoreError}</TextLine>
+              ) : null}
               {nextCursor ? (
                 <Button
-                  title="더 보기"
+                  title={loadMoreError ? '더 보기 다시 시도' : '더 보기'}
                   secondary
                   busy={loadingMore}
                   onPress={handleLoadMoreRides}
