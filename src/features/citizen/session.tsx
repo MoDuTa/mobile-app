@@ -233,7 +233,7 @@ function mergeWorkspaceActivity(active: MemberWorkspace, saved: MemberWorkspace)
 
 function snapshotActiveMemberData(state: Demo): Record<string, MemberWorkspace> {
   if (!state.member) return state.memberData;
-  const memberId = (state.profile ?? demoProfile).id;
+  const memberId = state.profile?.id ?? state.loadedMemberId ?? demoProfile.id;
   return { ...state.memberData, [memberId]: extractWorkspace(state) };
 }
 
