@@ -1,21 +1,38 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiRequest, apiRequestWithPage } from '@/lib/api/client';
-import { isApiConfigured } from '@/lib/api/config';
+import { createUuid, isApiConfigured } from '@/lib/api/config';
 import { ApiError } from '@/lib/api/errors';
 import { getMemoryAuthSession, loadAuthSession } from '@/lib/api/token-store';
-import { extractTenantCodeFromScopedId, isValidTenantCode } from '@/features/report/tenants';
+import {
+  extractTenantCodeFromScopedId,
+  isValidBikeNo,
+  isValidTenantCode,
+} from '@/features/report/tenants';
+import { enqueueDeviceEvidence, flushEvidenceQueue } from './evidence-queue';
 import { getRentalErrorMessage, isRentalTemporarilyUnavailable } from './errors';
 import type {
   ActiveRentalDetail,
+  ApproveRentResponse,
+  ApproveTempUnlockResponse,
   CachedRentalSlot,
   CurrentRentalSlot,
   CurrentRentalState,
+  DeviceEvidenceItem,
+  DeviceEvidenceKind,
   ListMyRidesParams,
   ListMyRidesResponse,
+  ReissuePermitTokenResponse,
   RentRequestResult,
+  RentTicketResponse,
   RideDetail,
   RideDetailSource,
   RideHistoryItem,
+  SignatureMismatchCandidateReport,
+  SignatureMismatchReportResponse,
+  SignedPayloadBlob,
+  SubmitDeviceEvidencesResponse,
+  TempUnlockFallbackReason,
+  TempUnlockTicketResponse,
 } from './types';
 
 /**
@@ -211,6 +228,231 @@ export async function getRideDetailBySource(
   return detailSource === 'CENTRAL'
     ? getCentralRideDetail(tenantId, rideId)
     : getRegionRideDetail(tenantId, rideId);
+}
+
+/**
+ * API-RNT-01 · POST /api/me/rental/rent-tickets (지역 rental)
+ * 대여 사전 조회 및 시도권(60초)·허가 토큰 발급 (또는 이전 대여 미종료 시 200 STATUS_CHECK)
+ */
+export async function issueRentTicket(bikeNo: string): Promise<RentTicketResponse> {
+  const trimmed = bikeNo.trim();
+  if (!isValidBikeNo(trimmed)) {
+    throw new ApiError({
+      status: 400,
+      code: 'RNT_INVALID_REQUEST',
+      message: '자전거 번호를 001-012345 형식으로 입력해 주세요.',
+    });
+  }
+  const tenantId = extractTenantCodeFromScopedId(trimmed)!;
+  return apiRequest<RentTicketResponse>('/me/rental/rent-tickets', {
+    method: 'POST',
+    auth: true,
+    headers: { 'X-Tenant-ID': tenantId },
+    body: { bikeNo: trimmed },
+  });
+}
+
+/**
+ * API-RNT-02 · POST /api/me/rental/rent-requests/{rentRequestId}/permit-tokens (지역 rental)
+ * 허가 토큰 다시 받기 (시도 마감까지 최대 3회)
+ */
+export async function reissuePermitToken(
+  tenantId: string,
+  rentRequestId: string,
+): Promise<ReissuePermitTokenResponse> {
+  assertTenantMatchesScopedId(tenantId, rentRequestId, '대여 요청 번호');
+  const encodedId = encodeURIComponent(rentRequestId.trim());
+  return apiRequest<ReissuePermitTokenResponse>(
+    `/me/rental/rent-requests/${encodedId}/permit-tokens`,
+    {
+      method: 'POST',
+      auth: true,
+      headers: { 'X-Tenant-ID': tenantId },
+    },
+  );
+}
+
+/**
+ * API-RNT-03 · POST /api/me/rental/rent-requests/{rentRequestId}/approvals (지역 rental)
+ * 대여 승인 (PERMIT_ISSUED 또는 이미 열림 CONFIRMED)
+ */
+export async function approveRentRequest(params: {
+  tenantId: string;
+  rentRequestId: string;
+  deviceResponse: SignedPayloadBlob;
+  sealedRecords?: SignedPayloadBlob | null;
+}): Promise<ApproveRentResponse> {
+  assertTenantMatchesScopedId(params.tenantId, params.rentRequestId, '대여 요청 번호');
+  const encodedId = encodeURIComponent(params.rentRequestId.trim());
+  return apiRequest<ApproveRentResponse>(`/me/rental/rent-requests/${encodedId}/approvals`, {
+    method: 'POST',
+    auth: true,
+    headers: { 'X-Tenant-ID': params.tenantId },
+    body: {
+      deviceResponse: params.deviceResponse,
+      ...(params.sealedRecords ? { sealedRecords: params.sealedRecords } : {}),
+    },
+  });
+}
+
+/**
+ * API-RNT-04 · POST /api/me/rental/bikes/{bikeNo}/device-evidences (지역 rental)
+ * 단말 증거 전달 (EVENT, DEVICE_RESPONSE, NOT_EXECUTED_PROOF, SEALED_RECORDS)
+ */
+export async function submitDeviceEvidences(params: {
+  tenantId: string;
+  bikeNo: string;
+  evidences: DeviceEvidenceItem[];
+}): Promise<SubmitDeviceEvidencesResponse> {
+  assertTenantMatchesScopedId(params.tenantId, params.bikeNo, '자전거 번호');
+  const encodedBike = encodeURIComponent(params.bikeNo.trim());
+  return apiRequest<SubmitDeviceEvidencesResponse>(
+    `/me/rental/bikes/${encodedBike}/device-evidences`,
+    {
+      method: 'POST',
+      auth: true,
+      headers: { 'X-Tenant-ID': params.tenantId },
+      body: { evidences: params.evidences },
+    },
+  );
+}
+
+function isRetryableEvidenceError(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return true;
+  if (error.isNetworkError || error.isTimeout || error.status === 0) return true;
+  return error.status >= 500 || error.status === 429;
+}
+
+/**
+ * API-RNT-04 신뢰 전달: 즉시 전송을 시도하고,
+ * `DEFERRED` 응답(1분 후 재시도)이나 통신/5xx 등 재시도 가능한 오류일 때만 오프라인 큐에 저장한다.
+ */
+export async function deliverDeviceEvidenceReliable(params: {
+  tenantId: string;
+  bikeNo: string;
+  kind: DeviceEvidenceKind;
+  blob: SignedPayloadBlob;
+}): Promise<SubmitDeviceEvidencesResponse | null> {
+  const clientRef = `ev-${createUuid().slice(0, 32)}`;
+  try {
+    const res = await submitDeviceEvidences({
+      tenantId: params.tenantId,
+      bikeNo: params.bikeNo,
+      evidences: [
+        {
+          clientRef,
+          kind: params.kind,
+          signedPayload: params.blob.signedPayload,
+          signature: params.blob.signature,
+        },
+      ],
+    });
+    const outcome = res.results.find((item) => item.clientRef === clientRef);
+    if (outcome?.result === 'DEFERRED') {
+      await enqueueDeviceEvidence({
+        tenantId: params.tenantId,
+        bikeNo: params.bikeNo,
+        kind: params.kind,
+        blob: params.blob,
+        retryDelayMs: 60_000,
+      });
+    } else {
+      // 전송 성공 시 기존에 쌓여 있던 오프라인 증거도 함께 비운다.
+      void flushPendingDeviceEvidences();
+    }
+    return res;
+  } catch (err) {
+    if (isRetryableEvidenceError(err)) {
+      await enqueueDeviceEvidence({
+        tenantId: params.tenantId,
+        bikeNo: params.bikeNo,
+        kind: params.kind,
+        blob: params.blob,
+        retryDelayMs: 0,
+      });
+    }
+    return null;
+  }
+}
+
+export async function flushPendingDeviceEvidences(force = false): Promise<void> {
+  if (!isApiConfigured()) return;
+  await flushEvidenceQueue(submitDeviceEvidences, { force });
+}
+
+/**
+ * API-RNT-05 · POST /api/me/rental/bikes/{bikeNo}/signature-mismatch-reports (지역 rental)
+ * 서명 불일치 보고 (같은 식별번호의 모든 후보가 각각 2회 실패했을 때)
+ */
+export async function reportSignatureMismatch(params: {
+  tenantId: string;
+  bikeNo: string;
+  rentRequestId: string;
+  candidates: SignatureMismatchCandidateReport[];
+}): Promise<SignatureMismatchReportResponse> {
+  assertTenantMatchesScopedId(params.tenantId, params.bikeNo, '자전거 번호');
+  const encodedBike = encodeURIComponent(params.bikeNo.trim());
+  return apiRequest<SignatureMismatchReportResponse>(
+    `/me/rental/bikes/${encodedBike}/signature-mismatch-reports`,
+    {
+      method: 'POST',
+      auth: true,
+      headers: { 'X-Tenant-ID': params.tenantId },
+      body: {
+        rentRequestId: params.rentRequestId,
+        candidateCount: params.candidates.length,
+        candidates: params.candidates,
+      },
+    },
+  );
+}
+
+/**
+ * API-RNT-07 · POST /api/me/rental/rentals/{rentalId}/temp-unlock-tickets (지역 rental)
+ * 임시잠금 해제 예비 경로 시도권 발급 (NO_SESSION / KEY_LOST)
+ */
+export async function issueTempUnlockTicket(
+  tenantId: string,
+  rentalId: string,
+  reason: TempUnlockFallbackReason,
+): Promise<TempUnlockTicketResponse> {
+  assertTenantMatchesScopedId(tenantId, rentalId, '대여 번호');
+  const encodedId = encodeURIComponent(rentalId.trim());
+  return apiRequest<TempUnlockTicketResponse>(
+    `/me/rental/rentals/${encodedId}/temp-unlock-tickets`,
+    {
+      method: 'POST',
+      auth: true,
+      headers: { 'X-Tenant-ID': tenantId },
+      body: { reason },
+    },
+  );
+}
+
+/**
+ * API-RNT-08 · POST /api/me/rental/temp-unlock-requests/{unlockRequestId}/approvals (지역 rental)
+ * 임시잠금 해제 예비 경로 승인
+ */
+export async function approveTempUnlockRequest(params: {
+  tenantId: string;
+  unlockRequestId: string;
+  deviceResponse: SignedPayloadBlob;
+  sealedRecords?: SignedPayloadBlob | null;
+}): Promise<ApproveTempUnlockResponse> {
+  assertTenantMatchesScopedId(params.tenantId, params.unlockRequestId, '임시잠금 해제 요청 번호');
+  const encodedId = encodeURIComponent(params.unlockRequestId.trim());
+  return apiRequest<ApproveTempUnlockResponse>(
+    `/me/rental/temp-unlock-requests/${encodedId}/approvals`,
+    {
+      method: 'POST',
+      auth: true,
+      headers: { 'X-Tenant-ID': params.tenantId },
+      body: {
+        deviceResponse: params.deviceResponse,
+        ...(params.sealedRecords ? { sealedRecords: params.sealedRecords } : {}),
+      },
+    },
+  );
 }
 
 /**
