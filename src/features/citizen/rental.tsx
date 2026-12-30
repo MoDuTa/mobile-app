@@ -2,8 +2,13 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { router, useIsFocused } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
-import { getRideDetailBySource, isRentalApiConfigured } from '@/features/rental/api';
+import { getRideDetailBySource, isRentalApiConfigured, issueRentTicket } from '@/features/rental/api';
 import { getRentalErrorMessage, isDetailNotSwitchedError } from '@/features/rental/errors';
+import {
+  executeAuxiliaryReturnCheck,
+  executeRemoteRentFlow,
+  executeTempUnlockFlow,
+} from '@/features/rental/flow';
 import {
   decodeRemoteRideRouteId,
   END_REASON_LABELS,
@@ -17,8 +22,15 @@ import {
   RENT_REQUEST_FAIL_REASON_LABELS,
   resolveStationDisplayName,
 } from '@/features/rental/mappers';
-import type { RideDetail, RideDetailSource } from '@/features/rental/types';
-import { getTenantDisplayName } from '@/features/report/tenants';
+import type { RentTicketResponse, RideDetail, RideDetailSource } from '@/features/rental/types';
+import {
+  DEFAULT_REPORT_TENANT_CODE,
+  getTenantDisplayName,
+  isValidBikeNo,
+  normalizeBikeNoInput,
+  REPORT_TENANT_OPTIONS,
+} from '@/features/report/tenants';
+import { isApiError } from '@/lib/api/errors';
 import { bikeTenant, isDemoBike, tenantFor } from './data';
 import { useStationFeed } from './station-feed';
 import { type } from './typography';
@@ -29,13 +41,16 @@ import { arrearsTotal, finishRide, open, passProduct, requestRental, selectedCar
 import { Button, Card, Chip, color, Copy, Empty, Field, HomeButton, Icon, InfoRow, MenuRow, Page, TextLine, won } from './ui';
 
 export function Scan() {
+  const { state } = useCitizen();
   const focused = useIsFocused();
   const [permission, requestPermission] = useCameraPermissions();
   const [cameraFailed, setCameraFailed] = useState(false);
   const [number, setNumber] = useState('');
+  const [tenantCode, setTenantCode] = useState(DEFAULT_REPORT_TENANT_CODE);
   const [error, setError] = useState('');
   const requested = useRef(false);
   const submitted = useRef(false);
+  const isRemoteMode = isRentalApiConfigured() && state.authMode === 'api' && state.member;
   const cameraActive = focused && !!permission?.granted && !cameraFailed;
 
   useEffect(() => {
@@ -45,7 +60,20 @@ export function Scan() {
   }, [focused, permission?.status, requestPermission]);
 
   function lookup(value: string) {
-    const bike = value.trim().replace(/^moduta:/i, '').padStart(6, '0');
+    const cleaned = value.trim().replace(/^moduta:/i, '');
+    if (isRemoteMode) {
+      const normalized = normalizeBikeNoInput(cleaned, tenantCode);
+      if (!isValidBikeNo(normalized)) {
+        setError(`자전거 번호를 ${tenantCode}-012345 또는 6자리 숫자로 입력해 주세요.`);
+        return;
+      }
+      if (submitted.current) return;
+      submitted.current = true;
+      router.replace({ pathname: '/citizen/[screen]', params: { screen: 'rental', id: normalized } });
+      return;
+    }
+
+    const bike = cleaned.padStart(6, '0');
     if (!isDemoBike(bike)) {
       setError('체험 자전거를 찾을 수 없어요. 예시 번호 012345를 입력해 보세요.');
       return;
@@ -76,10 +104,227 @@ export function Scan() {
         <Button title={cameraFailed ? '카메라 다시 열기' : '카메라 켜기'} icon="scan" secondary onPress={enableCamera} />
       ) : null}
       {cameraFailed || permission?.status === 'denied' ? <TextLine kind="muted">카메라를 사용할 수 없으면 자전거 번호를 입력해 주세요.</TextLine> : null}
-      <Field label="자전거 번호" placeholder="체험 번호 012345" keyboardType="number-pad" value={number}
-        onChangeText={(value) => { setNumber(value); setError(''); }} onSubmitEditing={() => lookup(number)} />
+      {isRemoteMode ? (
+        <View style={styles.segment}>
+          {REPORT_TENANT_OPTIONS.map((opt) => (
+            <Pressable
+              key={opt.code}
+              accessibilityRole="button"
+              accessibilityState={{ selected: opt.code === tenantCode }}
+              onPress={() => {
+                setTenantCode(opt.code);
+                setError('');
+              }}
+              style={[styles.segmentItem, opt.code === tenantCode && styles.segmentActive]}
+            >
+              <Copy style={styles.segmentText}>{`${opt.name} (${opt.code})`}</Copy>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+      <Field
+        label="자전거 번호"
+        placeholder={isRemoteMode ? `예: ${tenantCode}-000123 또는 000123` : '체험 번호 012345'}
+        keyboardType={isRemoteMode ? 'default' : 'number-pad'}
+        autoCapitalize="none"
+        value={number}
+        onChangeText={(value) => { setNumber(value); setError(''); }}
+        onSubmitEditing={() => lookup(number)}
+      />
       {error ? <TextLine kind="danger">{error}</TextLine> : null}
       <Button title="자전거 확인" disabled={!number.trim()} onPress={() => lookup(number)} />
+    </Page>
+  );
+}
+
+function RemoteRentalConfirm({ bikeNo }: { bikeNo: string }) {
+  const { remoteRental, refreshRemoteRental } = useCitizen();
+  const [ticket, setTicket] = useState<RentTicketResponse | null>(null);
+  const [loadingTicket, setLoadingTicket] = useState(true);
+  const [ticketError, setTicketError] = useState<{ code?: string; message: string } | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
+  const [executing, setExecuting] = useState(false);
+  const [flowNotice, setFlowNotice] = useState('');
+  const [flowError, setFlowError] = useState<{ code?: string; message: string } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    issueRentTicket(bikeNo)
+      .then((res) => {
+        if (!active) return;
+        setTicket(res);
+        setTicketError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setTicket(null);
+        setTicketError({
+          code: isApiError(err) ? err.code : undefined,
+          message: getRentalErrorMessage(err, '대여 가능 여부를 확인하지 못했어요.'),
+        });
+      })
+      .finally(() => {
+        if (!active) return;
+        setLoadingTicket(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [bikeNo, reloadSeq]);
+
+  if (remoteRental?.kind === 'active-rental') {
+    return <RideScreen />;
+  }
+
+  const handleRetryTicket = () => {
+    setLoadingTicket(true);
+    setTicketError(null);
+    setFlowNotice('');
+    setFlowError(null);
+    setReloadSeq((seq) => seq + 1);
+  };
+
+  if (loadingTicket) {
+    return (
+      <Page title="대여 확인" subtitle={`자전거 ${bikeNo}`}>
+        <Card>
+          <View style={styles.loadingRow}>
+            <ActivityIndicator color={color.accent} />
+            <TextLine kind="muted">대여 자격과 자전거 상태를 확인하고 있어요.</TextLine>
+          </View>
+        </Card>
+      </Page>
+    );
+  }
+
+  if (ticketError || !ticket) {
+    const code = ticketError?.code;
+    return (
+      <Page title="대여할 수 없어요" subtitle={`자전거 ${bikeNo}`}>
+        <Empty
+          title="대여 사전 확인에 실패했어요"
+          description={ticketError?.message || '잠시 후 다시 시도해 주세요.'}
+        />
+        {code === 'RNT_UNPAID_EXISTS' ? (
+          <Button title="미납 요금 납부하기" onPress={() => open('arrears')} />
+        ) : code === 'RNT_PASS_REQUIRED' ? (
+          <Button title="이용권 구매하기" onPress={() => open('catalog')} />
+        ) : code === 'RNT_SLOT_RENTAL_IN_PROGRESS' || code === 'RNT_SLOT_OCCUPIED_OTHER_TENANT' ? (
+          <Button
+            title="진행 중 대여 보기"
+            onPress={async () => {
+              await refreshRemoteRental();
+              open('ride');
+            }}
+          />
+        ) : code === 'RNT_SLOT_REQUEST_IN_PROGRESS' ? (
+          <Button
+            title="잠금 해제 상태 보기"
+            onPress={async () => {
+              await refreshRemoteRental();
+              open('unlock');
+            }}
+          />
+        ) : (
+          <Button title="다시 확인" onPress={handleRetryTicket} />
+        )}
+        <Button title="다른 자전거 스캔" secondary onPress={() => open('scan')} />
+      </Page>
+    );
+  }
+
+  const isStatusCheck = ticket.result === 'STATUS_CHECK';
+
+  const handleStartRent = async () => {
+    if (executing) return;
+    setExecuting(true);
+    setFlowNotice('');
+    setFlowError(null);
+    try {
+      const outcome = await executeRemoteRentFlow(ticket, bikeNo);
+      if (outcome.kind === 'confirmed') {
+        await refreshRemoteRental();
+        router.replace({ pathname: '/citizen/[screen]', params: { screen: 'ride' } });
+        return;
+      }
+      if (outcome.kind === 'pending') {
+        await refreshRemoteRental();
+        router.replace({ pathname: '/citizen/[screen]', params: { screen: 'unlock' } });
+        return;
+      }
+      if (outcome.kind === 'status-checked') {
+        setFlowNotice(outcome.message);
+        return;
+      }
+      setFlowError({ code: outcome.code, message: outcome.message });
+    } finally {
+      setExecuting(false);
+    }
+  };
+
+  return (
+    <Page
+      title={isStatusCheck ? '이전 대여 상태 확인' : '대여 확인'}
+      subtitle={getTenantDisplayName(ticket.returnableTenantId)}
+    >
+      <Card>
+        <Icon name="bike" size={32} />
+        <InfoRow label="자전거 번호" value={bikeNo} />
+        <InfoRow label="반납 가능 지역" value={getTenantDisplayName(ticket.returnableTenantId)} />
+        {ticket.rideMinutes !== null ? (
+          <InfoRow label="기본 이용 시간" value={`${ticket.rideMinutes}분`} />
+        ) : null}
+        {isStatusCheck ? (
+          <TextLine kind="muted">
+            이전 대여가 아직 끝나지 않은 자전거예요. 단말 상태를 확인해 서버에 전달한 뒤 다시 대여할 수 있어요.
+          </TextLine>
+        ) : (
+          <TextLine kind="muted">잠금이 해제되면 이용 시간이 시작돼요.</TextLine>
+        )}
+      </Card>
+      {flowNotice ? (
+        <Card>
+          <TextLine>{flowNotice}</TextLine>
+        </Card>
+      ) : null}
+      {flowError ? (
+        <View accessibilityLiveRegion="polite">
+          <TextLine kind="danger">{flowError.message}</TextLine>
+        </View>
+      ) : null}
+      {flowError?.code === 'RNT_UNPAID_EXISTS' ? (
+        <Button title="미납 요금 납부하기" onPress={() => open('arrears')} />
+      ) : flowError?.code === 'RNT_PASS_REQUIRED' ? (
+        <Button title="이용권 구매하기" onPress={() => open('catalog')} />
+      ) : flowError?.code === 'RNT_SLOT_RENTAL_IN_PROGRESS' ||
+        flowError?.code === 'RNT_SLOT_OCCUPIED_OTHER_TENANT' ? (
+        <Button
+          title="진행 중 대여 보기"
+          onPress={async () => {
+            await refreshRemoteRental();
+            open('ride');
+          }}
+        />
+      ) : flowError?.code === 'RNT_SLOT_REQUEST_IN_PROGRESS' ||
+        flowError?.code === 'RNT_ATTEMPT_CLOSED' ? (
+        <Button
+          title="대여 결과 확인하기"
+          onPress={async () => {
+            await refreshRemoteRental();
+            open('unlock');
+          }}
+        />
+      ) : flowError || flowNotice ? (
+        <Button title="대여 다시 확인" onPress={handleRetryTicket} />
+      ) : (
+        <Button
+          title={isStatusCheck ? '단말 상태 확인하기' : '잠금 해제 요청'}
+          icon="lock"
+          busy={executing}
+          onPress={handleStartRent}
+        />
+      )}
+      <Button title="다른 자전거 스캔" secondary onPress={() => open('scan')} />
     </Page>
   );
 }
@@ -94,6 +339,18 @@ export function Rental({ id }: { id?: string }) {
   const [outcome, setOutcome] = useState<'success' | 'failure' | 'timeout'>('success');
   const available = state.passes.filter((pass) => usableForBike(pass));
   const pass = available.find((item) => item.id === passId) ?? available[0];
+  const isRemoteMode = isRentalApiConfigured() && state.authMode === 'api' && state.member;
+
+  if (isRemoteMode) {
+    if (!isValidBikeNo(id)) {
+      return (
+        <Page title="자전거를 찾을 수 없어요">
+          <Button title="QR 대여" onPress={() => open('scan')} />
+        </Page>
+      );
+    }
+    return <RemoteRentalConfirm bikeNo={id} />;
+  }
 
   if (!isDemoBike(id)) return <Page title="자전거를 찾을 수 없어요"><Button title="QR 대여" onPress={() => open('scan')} /></Page>;
   if (state.ride) return <RideScreen />;
@@ -270,6 +527,9 @@ export function RideScreen() {
   const focused = useIsFocused();
   const now = useClock();
   const [refreshing, setRefreshing] = useState(false);
+  const [unlockingTemp, setUnlockingTemp] = useState(false);
+  const [tempUnlockMessage, setTempUnlockMessage] = useState('');
+  const [tempUnlockError, setTempUnlockError] = useState('');
   const isRemoteMode = isRentalApiConfigured() && state.authMode === 'api' && state.member;
 
   useEffect(() => {
@@ -376,6 +636,45 @@ export function RideScreen() {
           ) : null}
           <TextLine kind="muted">같은 지자체의 등록 대여소라면 언제든 반납할 수 있어요.</TextLine>
         </Card>
+        {tempUnlockMessage ? (
+          <Card>
+            <TextLine>{tempUnlockMessage}</TextLine>
+          </Card>
+        ) : null}
+        {tempUnlockError ? (
+          <View accessibilityLiveRegion="polite">
+            <TextLine kind="danger">{tempUnlockError}</TextLine>
+          </View>
+        ) : null}
+        {isTempLocked ? (
+          <Button
+            title="임시잠금 해제"
+            icon="lock"
+            busy={unlockingTemp}
+            onPress={async () => {
+              if (unlockingTemp) return;
+              setUnlockingTemp(true);
+              setTempUnlockMessage('');
+              setTempUnlockError('');
+              try {
+                const outcome = await executeTempUnlockFlow({
+                  tenantId: active.tenantId,
+                  rentalId: active.rentalId,
+                  bikeNo: active.bikeNo,
+                });
+                if (outcome.kind === 'unlocked') {
+                  setTempUnlockMessage(outcome.message);
+                  await refreshRemoteRental();
+                } else {
+                  setTempUnlockError(outcome.message);
+                  await refreshRemoteRental();
+                }
+              } finally {
+                setUnlockingTemp(false);
+              }
+            }}
+          />
+        ) : null}
         <Button title="상태 새로고침" secondary busy={refreshing} onPress={handleRefresh} />
         {active.canConfirmReturn ? (
           <Button title="반납 방법" icon="pin" onPress={() => open('return-guide')} />
@@ -434,6 +733,7 @@ export function ReturnGuide() {
   const [choosingStation, setChoosingStation] = useState(false);
   const [stationId, setStationId] = useState('seoul-gwanghwamun');
   const [checkingReturn, setCheckingReturn] = useState(false);
+  const [returnNotice, setReturnNotice] = useState('');
   const returnStations = stations.filter((station) => station.tenant === bikeTenant).slice(0, 20);
   const selectedStation = returnStations.find((station) => station.id === stationId) ?? returnStations[0];
   const isRemoteActive = state.authMode === 'api' && remoteRental?.kind === 'active-rental';
@@ -449,17 +749,40 @@ export function ReturnGuide() {
           <TextLine kind="heading">2. 자전거의 레버를 잠그세요</TextLine>
           <TextLine>주차 구역에서 자전거 뒷바퀴의 잠금 레버를 끝까지 내려 주세요.</TextLine>
           <TextLine kind="heading">3. 반납 완료를 확인하세요</TextLine>
-          <TextLine>잠금 뒤 아래 버튼으로 서버 반납 상태를 확인하거나 이용 내역에서 확인할 수 있어요.</TextLine>
+          <TextLine>잠금 뒤 아래 버튼으로 단말 잠금 기록과 서버 반납 상태를 확인할 수 있어요.</TextLine>
         </Card>
+        {returnNotice ? (
+          <Card>
+            <TextLine>{returnNotice}</TextLine>
+          </Card>
+        ) : null}
         <Button
           title="반납 상태 확인"
           busy={checkingReturn}
           onPress={async () => {
             setCheckingReturn(true);
+            setReturnNotice('');
             try {
+              const aux = await executeAuxiliaryReturnCheck({
+                tenantId: active.tenantId,
+                rentalId: active.rentalId,
+                bikeNo: active.bikeNo,
+              });
+              if (aux.kind === 'returned') {
+                await refreshRemoteRental();
+                open('records');
+                return;
+              }
+              if (aux.kind === 'lock-incomplete' || aux.kind === 'return-denied') {
+                setReturnNotice(aux.message);
+                await refreshRemoteRental();
+                return;
+              }
               const next = await refreshRemoteRental();
               if (next?.kind === 'none') {
                 open('records');
+              } else {
+                setReturnNotice(aux.message);
               }
             } finally {
               setCheckingReturn(false);

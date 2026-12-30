@@ -4,7 +4,13 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { getMyAccount } from '@/features/account/api';
 import { performCitizenApiLogout, type CitizenApiLogoutOutcome } from '@/features/account/session-adapter';
 import type { MyAccountResponse } from '@/features/account/types';
-import { clearCachedActiveSlot, fetchCurrentRentalState } from '@/features/rental/api';
+import {
+  clearCachedActiveSlot,
+  fetchCurrentRentalState,
+  flushPendingDeviceEvidences,
+} from '@/features/rental/api';
+import { clearEvidenceQueue } from '@/features/rental/evidence-queue';
+import { clearRentalSessionKey } from '@/features/rental/session-key-store';
 import type { CurrentRentalState } from '@/features/rental/types';
 import { isApiConfigured } from '@/lib/api/config';
 import { isApiError } from '@/lib/api/errors';
@@ -561,6 +567,8 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
     hasUserMutated.current = true;
     setRemoteRental(null);
     void clearCachedActiveSlot();
+    void clearRentalSessionKey();
+    void clearEvidenceQueue();
     setState((prev) => signOutMember(prev, outcome.notice));
     return outcome;
   }, []);
@@ -570,6 +578,8 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
       if (session === null) {
         setRemoteRental(null);
         void clearCachedActiveSlot();
+        void clearRentalSessionKey();
+        void clearEvidenceQueue();
         setState((prev) =>
           prev.authMode === 'api' && prev.member
             ? signOutMember(prev, '로그인이 만료됐거나 다른 기기에서 로그인했어요. 다시 로그인해 주세요.')
@@ -586,6 +596,7 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
     if (!isApiAuthenticated) return;
     let active = true;
     const requestGen = getAuthGeneration();
+    void flushPendingDeviceEvidences();
     void fetchCurrentRentalState().then((next) => {
       if (!active || getAuthGeneration() !== requestGen) return;
       setRemoteRental(next);

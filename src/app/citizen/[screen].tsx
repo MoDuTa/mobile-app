@@ -10,6 +10,7 @@ import { productFor } from '@/features/citizen/city-passes';
 import { bikeTenant, isDemoBike } from '@/features/citizen/data';
 import { arrearsTotal, useCitizen, type Screen } from '@/features/citizen/session';
 import { HomeButton, Page, TextLine } from '@/features/citizen/ui';
+import { isValidBikeNo } from '@/features/report/tenants';
 
 const routes: Record<Screen, { title: string; component: React.ComponentType<{ id?: string; bike?: string; origin?: CardOrigin; resumePurchase?: boolean; returnBack?: boolean }>; public?: boolean }> = {
   search: { title: '대여소 검색', component: Search },
@@ -101,7 +102,7 @@ export default function CitizenRoute() {
       <Stack.Screen options={{ title }} />
       {!session.ready ? <Page title="이용 정보를 불러오는 중"><TextLine kind="muted">잠시만 기다려 주세요.</TextLine></Page> :
         needsLogin ? <AuthLogin onSignUp={() => router.push({ pathname: '/citizen/[screen]', params: { screen: 'signup', returnBack: '1' } })} /> :
-        <Component key={screen + ':' + (id ?? '')} id={id} bike={isDemoBike(bike) ? bike : undefined} origin={cardOrigin} resumePurchase={resumePurchase === '1'} returnBack={returnBack === '1'} />}
+        <Component key={screen + ':' + (id ?? '')} id={id} bike={isDemoBike(bike) || isValidBikeNo(bike) ? bike : undefined} origin={cardOrigin} resumePurchase={resumePurchase === '1'} returnBack={returnBack === '1'} />}
     </>
   );
 }
