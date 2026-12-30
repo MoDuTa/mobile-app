@@ -4,12 +4,34 @@ import type {
   ChangePasswordResponse,
   CitizenLoginRequest,
   CitizenLoginResponse,
+  FindLoginIdRequest,
+  FindLoginIdResponse,
+  FirstLoginCompleteRequest,
+  FirstLoginCompleteResponse,
+  FirstLoginConsentRequest,
+  FirstLoginConsentResponse,
+  FirstLoginVerifyRequest,
+  FirstLoginVerifyResponse,
   LogoutRequest,
   LogoutResponse,
   MyAccountResponse,
+  PasswordResetRequest,
+  PasswordResetResponse,
+  PhoneChallengeResponse,
+  PhoneSignupCheckResponse,
+  PhoneSignupRequest,
+  PhoneSignupResponse,
+  PhoneSignupVerifyRequest,
+  PhoneSignupVerifyResponse,
+  PhoneVerificationCheckRequest,
+  PhoneVerificationCheckResponse,
+  PolicyDocumentDetailResponse,
+  SignupPresentationRequest,
+  SignupPresentationResponse,
   TokenRefreshRequest,
   TokenRefreshResponse,
 } from './types';
+import { normalizeDomesticPhoneDigits } from './validation';
 
 /** API-ACC-08: 시민 로그인 (아이디·비밀번호) */
 export function citizenLogin(payload: CitizenLoginRequest): Promise<CitizenLoginResponse> {
@@ -53,5 +75,180 @@ export function changeMyPassword(payload: ChangePasswordRequest): Promise<Change
     method: 'PUT',
     auth: true,
     body: payload,
+  });
+}
+
+// =========================================================================
+// Phase 2: Policy Presentation · Signup · First Login · Find ID · Reset PW
+// =========================================================================
+
+/** Policy API-POL-04: 가입/이관 첫 로그인 필수 동의 제시 목록 발급 */
+export function issueSignupPresentation(
+  payload: SignupPresentationRequest,
+): Promise<SignupPresentationResponse> {
+  return apiRequest<SignupPresentationResponse>('/policy/signup-presentations', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+/** Policy API-POL-02: 공개 약관·지자체 정책 원문 조회 */
+export function getPolicyDocument(documentPath: string): Promise<PolicyDocumentDetailResponse> {
+  const normalizedPath = documentPath.startsWith('/api/')
+    ? documentPath.slice(4)
+    : documentPath.startsWith('/')
+      ? documentPath
+      : `/${documentPath}`;
+  return apiRequest<PolicyDocumentDetailResponse>(normalizedPath, {
+    method: 'GET',
+  });
+}
+
+/** API-ACC-01: 전화번호 가입 가능 확인 */
+export function checkPhoneSignupAvailability(phone: string): Promise<PhoneSignupCheckResponse> {
+  return apiRequest<PhoneSignupCheckResponse>('/account/signups/phone-checks', {
+    method: 'POST',
+    body: { phone: normalizeDomesticPhoneDigits(phone) },
+  });
+}
+
+/** API-ACC-02: 가입 문자 확인 시작 */
+export function startPhoneSignupChallenge(phone: string): Promise<PhoneChallengeResponse> {
+  return apiRequest<PhoneChallengeResponse>('/account/signups/phone-challenges', {
+    method: 'POST',
+    body: { phone: normalizeDomesticPhoneDigits(phone) },
+  });
+}
+
+/** API-ACC-03: 가입 문자 확인 */
+export function verifyPhoneSignupChallenge(
+  payload: PhoneSignupVerifyRequest,
+): Promise<PhoneSignupVerifyResponse> {
+  return apiRequest<PhoneSignupVerifyResponse>('/account/signups/phone-verifications', {
+    method: 'POST',
+    body: {
+      phone: normalizeDomesticPhoneDigits(payload.phone),
+      verificationId: payload.verificationId,
+    },
+  });
+}
+
+/** API-ACC-04: 전화번호 회원가입 (제출·재제출·완료 결과 조회·이관 첫 로그인 전환) */
+export function submitPhoneSignup(payload: PhoneSignupRequest): Promise<PhoneSignupResponse> {
+  return apiRequest<PhoneSignupResponse>('/account/signups/phone', {
+    method: 'POST',
+    body: {
+      ...payload,
+      phone: normalizeDomesticPhoneDigits(payload.phone),
+      loginId: payload.loginId.trim().toLowerCase(),
+      name: payload.name.trim(),
+      birthDate: payload.birthDate.trim(),
+    },
+  });
+}
+
+/** API-ACC-16: 첫 로그인 문자 확인 시작 */
+export function startFirstLoginChallenge(phone: string): Promise<PhoneChallengeResponse> {
+  return apiRequest<PhoneChallengeResponse>('/account/first-logins/challenges', {
+    method: 'POST',
+    body: { phone: normalizeDomesticPhoneDigits(phone) },
+  });
+}
+
+/** API-ACC-17: 첫 로그인용 번호 인증·이름·생년월일 대조 */
+export function verifyFirstLoginIdentity(
+  payload: FirstLoginVerifyRequest,
+): Promise<FirstLoginVerifyResponse> {
+  return apiRequest<FirstLoginVerifyResponse>('/account/first-logins/verifications', {
+    method: 'POST',
+    body: {
+      phone: normalizeDomesticPhoneDigits(payload.phone),
+      verificationId: payload.verificationId,
+      name: payload.name.trim(),
+      birthDate: payload.birthDate.trim(),
+    },
+  });
+}
+
+/** API-ACC-18: 첫 로그인 동의 제출·재개 */
+export function submitFirstLoginConsent(
+  payload: FirstLoginConsentRequest,
+): Promise<FirstLoginConsentResponse> {
+  return apiRequest<FirstLoginConsentResponse>('/account/first-logins/consents', {
+    method: 'POST',
+    body: payload.consent
+      ? { firstLoginProof: payload.firstLoginProof, consent: payload.consent }
+      : { firstLoginProof: payload.firstLoginProof },
+  });
+}
+
+/** API-ACC-19: 첫 로그인 아이디·비밀번호 설정 */
+export function completeFirstLogin(
+  payload: FirstLoginCompleteRequest,
+): Promise<FirstLoginCompleteResponse> {
+  return apiRequest<FirstLoginCompleteResponse>('/account/first-logins/completions', {
+    method: 'POST',
+    body: {
+      firstLoginProof: payload.firstLoginProof,
+      loginId: payload.loginId.trim().toLowerCase(),
+      newPassword: payload.newPassword,
+    },
+  });
+}
+
+/** API-ACC-81: 문자 확인 (비밀번호 재설정·아이디 찾기·보안 변경 공용) */
+export function checkPhoneVerification(
+  payload: PhoneVerificationCheckRequest,
+): Promise<PhoneVerificationCheckResponse> {
+  return apiRequest<PhoneVerificationCheckResponse>('/account/phone-verifications/checks', {
+    method: 'POST',
+    body: payload.flowId
+      ? { verificationId: payload.verificationId, flowId: payload.flowId }
+      : { verificationId: payload.verificationId },
+  });
+}
+
+/** API-ACC-89: 아이디 찾기 문자 확인 시작 */
+export function startFindLoginIdChallenge(phone: string): Promise<PhoneChallengeResponse> {
+  return apiRequest<PhoneChallengeResponse>('/account/login-id-lookups/challenges', {
+    method: 'POST',
+    body: { phone: normalizeDomesticPhoneDigits(phone) },
+  });
+}
+
+/** API-ACC-90: 아이디 찾기 */
+export function lookupCitizenLoginId(payload: FindLoginIdRequest): Promise<FindLoginIdResponse> {
+  return apiRequest<FindLoginIdResponse>('/account/login-id-lookups', {
+    method: 'POST',
+    body: {
+      phone: normalizeDomesticPhoneDigits(payload.phone),
+      verificationId: payload.verificationId,
+      name: payload.name.trim(),
+      birthDate: payload.birthDate.trim(),
+    },
+  });
+}
+
+/** API-ACC-13: 재설정 문자 확인 시작 */
+export function startPasswordResetChallenge(phone: string): Promise<PhoneChallengeResponse> {
+  return apiRequest<PhoneChallengeResponse>('/account/password-resets/challenges', {
+    method: 'POST',
+    body: { phone: normalizeDomesticPhoneDigits(phone) },
+  });
+}
+
+/** API-ACC-14: 비밀번호 재설정 */
+export function submitPasswordReset(
+  payload: PasswordResetRequest,
+): Promise<PasswordResetResponse> {
+  return apiRequest<PasswordResetResponse>('/account/password-resets', {
+    method: 'POST',
+    body: {
+      phone: normalizeDomesticPhoneDigits(payload.phone),
+      verificationId: payload.verificationId,
+      name: payload.name.trim(),
+      birthDate: payload.birthDate.trim(),
+      newPassword: payload.newPassword,
+    },
   });
 }

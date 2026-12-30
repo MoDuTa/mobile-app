@@ -2,10 +2,31 @@ import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Switch, TextInput, TouchableOpacity, View } from 'react-native';
 import {
+  checkPhoneSignupAvailability,
+  checkPhoneVerification,
+  lookupCitizenLoginId,
+  startFindLoginIdChallenge,
+  startPasswordResetChallenge,
+  startPhoneSignupChallenge,
+  submitPasswordReset,
+  submitPhoneSignup,
+  verifyPhoneSignupChallenge,
+} from '@/features/account/api';
+import { setFirstLoginHandoff } from '@/features/account/handoff';
+import { MoSmsVerificationBlock } from '@/features/account/mo-sms-verification';
+import { PolicyConsentList } from '@/features/account/policy-consent-list';
+import {
   performCitizenApiLogin,
   performCitizenApiPasswordChange,
 } from '@/features/account/session-adapter';
-import { checkCitizenPasswordRules } from '@/features/account/validation';
+import type { ConsentSubmission, PhoneChallengeResponse } from '@/features/account/types';
+import {
+  checkCitizenPasswordRules,
+  formatBirthDateInput,
+  isBirthDateValid,
+  isCitizenLoginIdValid,
+  isCitizenNameValid,
+} from '@/features/account/validation';
 import { isApiConfigured } from '@/lib/api/config';
 import { getUserErrorMessage, isApiError } from '@/lib/api/errors';
 import { clearAuthSession } from '@/lib/api/token-store';
@@ -807,32 +828,55 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
   const apiEnabled = isApiConfigured();
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
 
-  // Step 1: Phone availability + SMS 6-digit verification (F-ACC-01)
+  // Step 1: Phone availability + SMS verification (F-ACC-01 · API-ACC-01~03)
   const [phone, setPhone] = useState('');
   const [phoneVerified, setPhoneVerified] = useState(false);
+  const [signupProof, setSignupProof] = useState<string | null>(null);
+  const [flowId, setFlowId] = useState<string | null>(null);
 
-  // Step 2: loginId + Password + Name
+  // Step 2: loginId + Name + BirthDate + Password
   const [loginId, setLoginId] = useState('');
   const [name, setName] = useState('');
+  const [birthDate, setBirthDate] = useState('');
   const [password, setPassword] = useState('');
   const [passwordConfirm, setPasswordConfirm] = useState('');
 
-  // Step 3: Required consents only (no marketing consent per backend spec)
+  // Step 3: Required consents (API-POL-04 in API mode, static 3 terms in demo mode)
   const [consents, setConsents] = useState<ConsentMap>({ ...emptyConsents });
+  const [policyConsent, setPolicyConsent] = useState<ConsentSubmission | null>(null);
+  const [consentReloadKey, setConsentReloadKey] = useState(0);
+  const [signupPending, setSignupPending] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [createdProfile, setCreatedProfile] = useState<MemberProfile | null>(null);
+  const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
 
   const normalizedLoginId = loginId.trim().toLowerCase();
-  const loginIdValid = isLoginIdValid(loginId);
+  const loginIdValid = apiEnabled ? isCitizenLoginIdValid(loginId) : isLoginIdValid(loginId);
+  const nameValid = isCitizenNameValid(name);
+  const birthDateValid = !apiEnabled || isBirthDateValid(birthDate);
+  const pwRules = checkCitizenPasswordRules(password, { loginId, phone });
   const hasMinLength = password.length >= 8;
   const hasLetter = /[A-Za-z]/.test(password);
   const hasNumber = /\d/.test(password);
-  const passwordValid = hasMinLength && hasLetter && hasNumber;
+  const passwordValid = apiEnabled ? pwRules.isValid : (hasMinLength && hasLetter && hasNumber);
   const passwordsMatch = password.length > 0 && password === passwordConfirm;
-  const requiredConsentsOk = consents.service && consents.privacy && consents.location;
+  const requiredConsentsOk = apiEnabled
+    ? Boolean(policyConsent)
+    : (consents.service && consents.privacy && consents.location);
+
+  function resetToPhoneStep(message?: string) {
+    setPhoneVerified(false);
+    setSignupProof(null);
+    setFlowId(null);
+    setPolicyConsent(null);
+    setSignupPending(false);
+    setStep(1);
+    if (message) setError(message);
+  }
 
   function goToStep2() {
-    if (!phoneVerified) {
+    if (!phoneVerified || (apiEnabled && (!signupProof || !flowId))) {
       setError('휴대폰 문자 인증을 먼저 완료해 주세요.');
       return;
     }
@@ -843,21 +887,35 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
   function goToStep3() {
     setError('');
     if (!loginIdValid) {
-      setError('아이디는 영문 소문자·숫자·밑줄(_)로 4~20자 입력해 주세요.');
+      setError(
+        apiEnabled
+          ? '아이디는 영문 소문자로 시작하는 영문 소문자·숫자 5~20자(밑줄 불가)로 입력해 주세요.'
+          : '아이디는 영문 소문자·숫자·밑줄(_)로 4~20자 입력해 주세요.',
+      );
       return;
     }
-    const duplicatedId = normalizedLoginId === 'admin'
-      || state.registeredAccounts.some((acc) => acc.loginId.toLowerCase() === normalizedLoginId);
-    if (duplicatedId) {
-      setError('이미 사용 중인 아이디예요. 다른 아이디를 입력해 주세요.');
+    if (!apiEnabled) {
+      const duplicatedId = normalizedLoginId === 'admin'
+        || state.registeredAccounts.some((acc) => acc.loginId.toLowerCase() === normalizedLoginId);
+      if (duplicatedId) {
+        setError('이미 사용 중인 아이디예요. 다른 아이디를 입력해 주세요.');
+        return;
+      }
+    }
+    if (!nameValid) {
+      setError('이름은 2~30자로 입력해 주세요.');
       return;
     }
-    if (name.trim().length < 2) {
-      setError('이름은 2자 이상 입력해 주세요.');
+    if (apiEnabled && !birthDateValid) {
+      setError('생년월일을 YYYY-MM-DD 형식으로 올바르게 입력해 주세요.');
       return;
     }
     if (!passwordValid) {
-      setError('비밀번호는 영문과 숫자를 포함해 8자 이상이어야 해요.');
+      setError(
+        apiEnabled
+          ? '비밀번호는 영문 대·소문자, 숫자, 특수문자를 포함한 8~64자(공백·한글 불가, 아이디·전화번호와 다름)여야 해요.'
+          : '비밀번호는 영문과 숫자를 포함해 8자 이상이어야 해요.',
+      );
       return;
     }
     if (!passwordsMatch) {
@@ -867,12 +925,96 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
     setStep(3);
   }
 
-  function submitSignUp() {
+  async function submitSignUp() {
     setError('');
     if (!requiredConsentsOk) {
       setError('필수 약관에 모두 동의해 주세요.');
       return;
     }
+
+    if (apiEnabled) {
+      if (!signupProof || !policyConsent) {
+        resetToPhoneStep('가입 인증 정보가 만료됐어요. 휴대폰 인증부터 다시 진행해 주세요.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const res = await submitPhoneSignup({
+          signupProof,
+          phone,
+          loginId: normalizedLoginId,
+          password,
+          name: name.trim(),
+          birthDate: birthDate.trim(),
+          consent: policyConsent,
+        });
+
+        if (res.result === 'PENDING') {
+          setSignupPending(true);
+          return;
+        }
+
+        if (res.result === 'FIRST_LOGIN_REQUIRED') {
+          if (res.firstLoginProof && res.flowId && res.nextStep) {
+            setFirstLoginHandoff({
+              firstLoginProof: res.firstLoginProof,
+              firstLoginProofExpiresAt: res.firstLoginProofExpiresAt ?? null,
+              flowId: res.flowId,
+              nextStep: res.nextStep,
+              phone: normalizePhone(phone),
+              name: name.trim(),
+            });
+            router.replace({ pathname: '/citizen/[screen]', params: { screen: 'first-login' } });
+            return;
+          }
+          resetToPhoneStep('기존 지자체 이관 대상 계정이에요. 이관 회원 첫 로그인에서 진행해 주세요.');
+          return;
+        }
+
+        setSignupPending(false);
+        setRecoveryCode(res.recoveryCode);
+        setCreatedProfile({
+          id: res.userId ?? `member-${Date.now()}`,
+          loginId: normalizedLoginId,
+          name: name.trim(),
+          phone: normalizePhone(phone),
+          provider: 'phone',
+          linkedProviders: [],
+          appNotificationEnabled: true,
+          createdAt: Date.now(),
+        });
+        setStep(4);
+      } catch (err) {
+        if (isApiError(err)) {
+          if (err.isTimeout || err.isNetworkError || err.status === 504) {
+            // Per F-ACC-01: when response is lost, keep inputs locked and re-submit with the same proof/consent.
+            setSignupPending(true);
+            setError('가입 응답을 확인하지 못했어요. 입력값을 유지한 채 아래 버튼으로 가입 결과를 다시 확인해 주세요.');
+            return;
+          }
+          if (err.code === 'ACC_LOGIN_ID_TAKEN') {
+            setSignupPending(false);
+            setStep(2);
+            setError(getUserErrorMessage(err));
+            return;
+          }
+          if (err.code === 'ACC_SIGNUP_PROOF_INVALID' || err.code === 'ACC_PHONE_UNAVAILABLE') {
+            resetToPhoneStep(getUserErrorMessage(err));
+            return;
+          }
+          if (err.code === 'ACC_CONSENT_REJECTED') {
+            setConsentReloadKey((prev) => prev + 1);
+            resetToPhoneStep(getUserErrorMessage(err));
+            return;
+          }
+        }
+        setError(getUserErrorMessage(err, '회원가입을 완료하지 못했어요. 잠시 후 다시 시도해 주세요.'));
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     const now = Date.now();
     const id = `member-${now}`;
     const trimmedName = name.trim();
@@ -905,23 +1047,27 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
     setStep(4);
   }
 
-  if (apiEnabled) {
-    return (
-      <Page
-        title="회원가입 준비 중"
-        subtitle="실서버 회원가입(API-ACC-01~04)은 2단계에서 연동돼요. 이미 가입된 아이디·비밀번호로 로그인해 주세요."
-      >
-        <Button title="로그인으로 돌아가기" secondary onPress={() => router.back()} />
-      </Page>
-    );
-  }
-
   if (step === 4 && createdProfile) {
     return (
       <Page
         title="회원가입 완료"
-        subtitle="모두타에 오신 것을 환영해요."
-        footer={<Button title="모두타 시작하기" onPress={() => onComplete?.()} />}
+        subtitle={
+          apiEnabled
+            ? '가입이 완료됐어요. 설정한 아이디와 비밀번호로 로그인해 주세요.'
+            : '모두타에 오신 것을 환영해요.'
+        }
+        footer={
+          <Button
+            title={apiEnabled ? '로그인하러 가기' : '모두타 시작하기'}
+            onPress={() => {
+              if (apiEnabled) {
+                router.replace({ pathname: '/citizen/[screen]', params: { screen: 'login' } });
+                return;
+              }
+              onComplete?.();
+            }}
+          />
+        }
       >
         <View style={signUpStyles.welcomeCard}>
           <View style={signUpStyles.welcomeBadge}>
@@ -930,6 +1076,22 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
           <TextLine kind="heading">{createdProfile.name}님, 가입이 완료됐어요!</TextLine>
           <TextLine kind="muted">이제 전국 공공자전거 대여소 탐색부터 이용권 구매, QR 대여까지 한 번에 이용할 수 있어요.</TextLine>
         </View>
+        {recoveryCode ? (
+          <View style={authStyles.demoBox}>
+            <Chip tone="amber">1회성 복구 코드 · 지금만 표시됨</Chip>
+            <Copy selectable style={authStyles.recoveryCodeText}>{recoveryCode}</Copy>
+            <Copy style={authStyles.demoText}>
+              휴대폰 번호 변경이나 계정 복구 시 필요한 코드예요. 이 화면을 벗어나면 다시 볼 수 없으니 안전한 곳에 보관해 주세요.
+            </Copy>
+          </View>
+        ) : apiEnabled ? (
+          <View style={authStyles.demoBox}>
+            <Chip tone="plain">복구 코드 안내</Chip>
+            <Copy style={authStyles.demoText}>
+              복구 코드는 최초 가입 응답에서만 표시돼요. 코드를 확인하지 못했다면 로그인한 뒤 계정 설정에서 복구 코드를 재발급해 주세요.
+            </Copy>
+          </View>
+        ) : null}
         <View style={signUpStyles.summaryCard}>
           <InfoRow label="이름" value={createdProfile.name} />
           <InfoRow label="아이디" value={createdProfile.loginId ?? '-'} />
@@ -947,7 +1109,7 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
         step === 1
           ? '본인 확인을 위해 휴대폰 번호를 인증해 주세요.'
           : step === 2
-            ? '로그인에 사용할 아이디와 비밀번호, 이름을 입력해 주세요.'
+            ? '로그인에 사용할 아이디와 비밀번호, 이름·생년월일을 입력해 주세요.'
             : '서비스 이용을 위해 필수 약관에 동의해 주세요.'
       }
       footer={
@@ -959,16 +1121,36 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
               <Button title="이전" secondary onPress={() => { setError(''); setStep(1); }} />
             </View>
             <View style={signUpStyles.footerHalf}>
-              <Button title="다음" disabled={!loginIdValid || name.trim().length < 2 || !passwordValid || !passwordsMatch} onPress={goToStep3} />
+              <Button
+                title="다음"
+                disabled={!loginIdValid || !nameValid || !birthDateValid || !passwordValid || !passwordsMatch}
+                onPress={goToStep3}
+              />
             </View>
           </View>
         ) : (
           <View style={signUpStyles.footerRow}>
             <View style={signUpStyles.footerHalf}>
-              <Button title="이전" secondary onPress={() => { setError(''); setStep(2); }} />
+              <Button
+                title={signupPending ? '처음부터 다시' : '이전'}
+                secondary
+                disabled={submitting}
+                onPress={() => {
+                  setError('');
+                  if (signupPending) {
+                    resetToPhoneStep();
+                    return;
+                  }
+                  setStep(2);
+                }}
+              />
             </View>
             <View style={signUpStyles.footerHalf}>
-              <Button title="가입 완료" disabled={!requiredConsentsOk} onPress={submitSignUp} />
+              <Button
+                title={submitting ? '처리 중...' : signupPending ? '가입 결과 다시 확인' : '가입 완료'}
+                disabled={submitting || !requiredConsentsOk}
+                onPress={() => { void submitSignUp(); }}
+              />
             </View>
           </View>
         )
@@ -990,24 +1172,54 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
       </View>
 
       {step === 1 ? (
-        <PhoneVerificationBlock
-          phone={phone}
-          onChangePhone={(next) => { setPhone(next); setPhoneVerified(false); }}
-          verified={phoneVerified}
-          onVerified={() => setPhoneVerified(true)}
-          checkDuplicate={(formatted) => {
-            const exists = state.registeredAccounts.some((acc) => normalizePhone(acc.phone) === formatted);
-            return exists ? '이미 가입된 휴대폰 번호예요. 로그인하거나 아이디 찾기를 이용해 주세요.' : null;
-          }}
-          onError={setError}
-        />
+        apiEnabled ? (
+          <MoSmsVerificationBlock
+            phone={phone}
+            onChangePhone={(next) => {
+              setPhone(next);
+              setPhoneVerified(false);
+              setSignupProof(null);
+              setFlowId(null);
+            }}
+            verified={phoneVerified}
+            onStartChallenge={async (formatted) => {
+              await checkPhoneSignupAvailability(formatted);
+              return startPhoneSignupChallenge(formatted);
+            }}
+            onCheckChallenge={async (challenge, formatted) => {
+              const res = await verifyPhoneSignupChallenge({
+                phone: formatted,
+                verificationId: challenge.verificationId,
+              });
+              if (res.result === 'VERIFIED' && res.signupProof && res.flowId) {
+                setSignupProof(res.signupProof);
+                setFlowId(res.flowId);
+                setPhoneVerified(true);
+              }
+              return { status: res.result };
+            }}
+            onError={setError}
+          />
+        ) : (
+          <PhoneVerificationBlock
+            phone={phone}
+            onChangePhone={(next) => { setPhone(next); setPhoneVerified(false); }}
+            verified={phoneVerified}
+            onVerified={() => setPhoneVerified(true)}
+            checkDuplicate={(formatted) => {
+              const exists = state.registeredAccounts.some((acc) => normalizePhone(acc.phone) === formatted);
+              return exists ? '이미 가입된 휴대폰 번호예요. 로그인하거나 아이디 찾기를 이용해 주세요.' : null;
+            }}
+            onError={setError}
+          />
+        )
       ) : null}
 
       {step === 2 ? (
         <View style={authStyles.formSection}>
           <Field
             label="아이디"
-            placeholder="영문 소문자·숫자 4~20자"
+            placeholder={apiEnabled ? '영문 소문자 시작 · 영소문자/숫자 5~20자' : '영문 소문자·숫자 4~20자'}
             autoCapitalize="none"
             autoCorrect={false}
             value={loginId}
@@ -1015,23 +1227,44 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
           />
           <Field
             label="이름"
-            placeholder="2자 이상 입력"
+            placeholder="2~30자 입력"
             autoCorrect={false}
             value={name}
             onChangeText={(value) => { setName(value); setError(''); }}
           />
+          {apiEnabled ? (
+            <Field
+              label="생년월일"
+              placeholder="YYYY-MM-DD (예: 1995-04-12)"
+              keyboardType="number-pad"
+              maxLength={10}
+              value={birthDate}
+              onChangeText={(value) => { setBirthDate(formatBirthDateInput(value)); setError(''); }}
+            />
+          ) : null}
           <PasswordField
             label="비밀번호"
-            placeholder="영문·숫자 포함 8자 이상"
+            placeholder={apiEnabled ? '영문 대·소문자·숫자·특수문자 포함 8~64자' : '영문·숫자 포함 8자 이상'}
             value={password}
             returnKeyType="next"
             onChangeText={(value) => { setPassword(value); setError(''); }}
           />
-          <View style={signUpStyles.rulesRow}>
-            <RuleBadge label="8자 이상" ok={hasMinLength} />
-            <RuleBadge label="영문 포함" ok={hasLetter} />
-            <RuleBadge label="숫자 포함" ok={hasNumber} />
-          </View>
+          {apiEnabled ? (
+            <View style={signUpStyles.rulesRow}>
+              <RuleBadge label="8~64자" ok={pwRules.hasLength} />
+              <RuleBadge label="대문자" ok={pwRules.hasUpper} />
+              <RuleBadge label="소문자" ok={pwRules.hasLower} />
+              <RuleBadge label="숫자" ok={pwRules.hasNumber} />
+              <RuleBadge label="특수문자" ok={pwRules.hasSpecial} />
+              <RuleBadge label="공백·한글 제외" ok={pwRules.noWhitespaceOrKorean} />
+            </View>
+          ) : (
+            <View style={signUpStyles.rulesRow}>
+              <RuleBadge label="8자 이상" ok={hasMinLength} />
+              <RuleBadge label="영문 포함" ok={hasLetter} />
+              <RuleBadge label="숫자 포함" ok={hasNumber} />
+            </View>
+          )}
           <PasswordField
             label="비밀번호 확인"
             placeholder="비밀번호를 한 번 더 입력"
@@ -1049,10 +1282,30 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
       ) : null}
 
       {step === 3 ? (
-        <TermsConsentList
-          value={consents}
-          onChange={(next) => { setConsents(next); setError(''); }}
-        />
+        apiEnabled && flowId ? (
+          <View style={authStyles.formSection}>
+            {signupPending ? (
+              <View style={authStyles.demoBox}>
+                <Chip tone="amber">가입 동의 확인 중</Chip>
+                <Copy style={authStyles.demoText}>
+                  약관 동의 기록을 확인하고 있어요. 기존 제출과 동일한 내용으로 아래 &apos;가입 결과 다시 확인&apos; 버튼을 눌러 주세요.
+                </Copy>
+              </View>
+            ) : (
+              <PolicyConsentList
+                key={`${flowId}:${consentReloadKey}`}
+                flowType="PHONE"
+                flowId={flowId}
+                onSubmissionChange={setPolicyConsent}
+              />
+            )}
+          </View>
+        ) : (
+          <TermsConsentList
+            value={consents}
+            onChange={(next) => { setConsents(next); setError(''); }}
+          />
+        )
       ) : null}
 
       {error ? <View accessibilityLiveRegion="polite"><TextLine kind="danger">{error}</TextLine></View> : null}
@@ -1060,25 +1313,72 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
   );
 }
 
-// F-ACC-36: 시민 아이디 찾기
+// F-ACC-36: 시민 아이디 찾기 (API-ACC-89 · API-ACC-81 · API-ACC-90)
 export function FindLoginId() {
   const { state } = useCitizen();
+  const apiEnabled = isApiConfigured();
   const [phone, setPhone] = useState('');
   const [verified, setVerified] = useState(false);
+  const [verificationId, setVerificationId] = useState<string | null>(null);
+  const [challengeKey, setChallengeKey] = useState(0);
   const [name, setName] = useState('');
+  const [birthDate, setBirthDate] = useState('');
   const [foundId, setFoundId] = useState<string | null>(null);
+  const [firstLoginNeeded, setFirstLoginNeeded] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  function lookup() {
+  const nameValid = isCitizenNameValid(name);
+  const birthDateValid = !apiEnabled || isBirthDateValid(birthDate);
+
+  async function lookup() {
     setError('');
-    if (!verified) {
+    if (!verified || (apiEnabled && !verificationId)) {
       setError('휴대폰 문자 인증을 먼저 완료해 주세요.');
       return;
     }
-    if (name.trim().length < 2) {
-      setError('가입한 이름을 입력해 주세요.');
+    if (!nameValid) {
+      setError('가입한 이름(2~30자)을 입력해 주세요.');
       return;
     }
+    if (apiEnabled && !birthDateValid) {
+      setError('생년월일을 YYYY-MM-DD 형식으로 올바르게 입력해 주세요.');
+      return;
+    }
+
+    if (apiEnabled && verificationId) {
+      setSubmitting(true);
+      try {
+        const res = await lookupCitizenLoginId({
+          phone,
+          verificationId,
+          name: name.trim(),
+          birthDate: birthDate.trim(),
+        });
+        if (res.result === 'FIRST_LOGIN_REQUIRED') {
+          setFirstLoginNeeded(true);
+          return;
+        }
+        if (res.loginId) {
+          setFoundId(res.loginId);
+          return;
+        }
+        setError('일치하는 계정이 없습니다.');
+      } catch (err) {
+        if (isApiError(err) && err.code === 'ACC_CODE_NOT_VERIFIED') {
+          setVerified(false);
+          setVerificationId(null);
+          setChallengeKey((prev) => prev + 1);
+          setError('일치하는 계정이 없습니다.');
+          return;
+        }
+        setError(getUserErrorMessage(err, '아이디를 확인하지 못했어요.'));
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     const formatted = normalizePhone(phone);
     if (formatted === demoProfile.phone && name.trim() === demoProfile.name) {
       setFoundId('admin');
@@ -1094,6 +1394,20 @@ export function FindLoginId() {
     setFoundId(matched.loginId);
   }
 
+  if (firstLoginNeeded) {
+    return (
+      <Page
+        title="이관 회원 첫 로그인이 필요해요"
+        subtitle="기존 지역 서비스에서 이관된 계정이에요. 첫 로그인을 완료하면 아이디를 설정할 수 있어요."
+      >
+        <Button
+          title="이관 회원 첫 로그인으로 이동"
+          onPress={() => router.replace({ pathname: '/citizen/[screen]', params: { screen: 'first-login' } })}
+        />
+      </Page>
+    );
+  }
+
   if (foundId) {
     return (
       <Page title="아이디 찾기 결과" subtitle="입력한 본인 정보와 일치하는 아이디예요.">
@@ -1101,48 +1415,153 @@ export function FindLoginId() {
           <Chip>아이디 확인</Chip>
           <InfoRow label="아이디" value={foundId} />
         </View>
-        <Button title="로그인하러 가기" onPress={() => router.dismissTo('/')} />
+        <Button title="로그인하러 가기" onPress={() => router.replace({ pathname: '/citizen/[screen]', params: { screen: 'login' } })} />
         <Button title="비밀번호 재설정" secondary onPress={() => router.replace({ pathname: '/citizen/[screen]', params: { screen: 'reset-password' } })} />
       </Page>
     );
   }
 
   return (
-    <Page title="아이디 찾기" subtitle="가입 시 등록한 휴대폰 번호와 이름으로 아이디를 확인할 수 있어요.">
-      <PhoneVerificationBlock
-        phone={phone}
-        onChangePhone={(next) => { setPhone(next); setVerified(false); }}
-        verified={verified}
-        onVerified={() => setVerified(true)}
-        onError={setError}
-      />
+    <Page
+      title="아이디 찾기"
+      subtitle={
+        apiEnabled
+          ? '가입 시 등록한 휴대폰 번호, 이름, 생년월일로 아이디를 확인할 수 있어요.'
+          : '가입 시 등록한 휴대폰 번호와 이름으로 아이디를 확인할 수 있어요.'
+      }
+    >
+      {apiEnabled ? (
+        <MoSmsVerificationBlock
+          key={`find-id-${challengeKey}`}
+          phone={phone}
+          onChangePhone={(next) => { setPhone(next); setVerified(false); setVerificationId(null); }}
+          verified={verified}
+          showVerifiedTimer
+          onResetVerification={() => {
+            setVerified(false);
+            setVerificationId(null);
+            setChallengeKey((prev) => prev + 1);
+            setError('');
+          }}
+          onStartChallenge={startFindLoginIdChallenge}
+          onCheckChallenge={async (challenge: PhoneChallengeResponse) => {
+            const res = await checkPhoneVerification({ verificationId: challenge.verificationId });
+            if (res.result === 'VERIFIED') {
+              setVerificationId(challenge.verificationId);
+              setVerified(true);
+            }
+            return { status: res.result };
+          }}
+          onError={setError}
+        />
+      ) : (
+        <PhoneVerificationBlock
+          phone={phone}
+          onChangePhone={(next) => { setPhone(next); setVerified(false); }}
+          verified={verified}
+          onVerified={() => setVerified(true)}
+          onError={setError}
+        />
+      )}
       <Field label="이름" placeholder="가입한 이름 입력" value={name} onChangeText={(v) => { setName(v); setError(''); }} />
+      {apiEnabled ? (
+        <Field
+          label="생년월일"
+          placeholder="YYYY-MM-DD (예: 1995-04-12)"
+          keyboardType="number-pad"
+          maxLength={10}
+          value={birthDate}
+          onChangeText={(v) => { setBirthDate(formatBirthDateInput(v)); setError(''); }}
+        />
+      ) : null}
       {error ? <View accessibilityLiveRegion="polite"><TextLine kind="danger">{error}</TextLine></View> : null}
-      <Button title="아이디 확인" disabled={!verified || name.trim().length < 2} onPress={lookup} />
+      <Button
+        title={submitting ? '확인 중...' : '아이디 확인'}
+        disabled={submitting || !verified || !nameValid || !birthDateValid}
+        onPress={() => { void lookup(); }}
+      />
     </Page>
   );
 }
 
-// F-ACC-06: 시민 비밀번호 재설정
+// F-ACC-06: 시민 비밀번호 재설정 (API-ACC-13 · API-ACC-81 · API-ACC-14)
 export function ResetPassword() {
   const { state, change } = useCitizen();
+  const apiEnabled = isApiConfigured();
   const [phone, setPhone] = useState('');
   const [verified, setVerified] = useState(false);
+  const [verificationId, setVerificationId] = useState<string | null>(null);
+  const [resetChallengeKey, setResetChallengeKey] = useState(0);
   const [name, setName] = useState('');
+  const [birthDate, setBirthDate] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [done, setDone] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const validPw = newPassword.length >= 8 && /[A-Za-z]/.test(newPassword) && /\d/.test(newPassword);
+  const nameValid = isCitizenNameValid(name);
+  const birthDateValid = !apiEnabled || isBirthDateValid(birthDate);
+  const pwRules = checkCitizenPasswordRules(newPassword, { phone });
+  const validPw = apiEnabled
+    ? pwRules.isValid
+    : (newPassword.length >= 8 && /[A-Za-z]/.test(newPassword) && /\d/.test(newPassword));
   const matchPw = newPassword.length > 0 && newPassword === confirmPassword;
 
-  function submit() {
+  async function submit() {
     setError('');
-    if (!verified) { setError('휴대폰 문자 인증을 먼저 완료해 주세요.'); return; }
-    if (name.trim().length < 2) { setError('가입한 이름을 입력해 주세요.'); return; }
-    if (!validPw) { setError('새 비밀번호는 영문·숫자 포함 8자 이상이어야 해요.'); return; }
-    if (!matchPw) { setError('비밀번호 확인이 일치하지 않아요.'); return; }
+    if (!verified || (apiEnabled && !verificationId)) {
+      setError('휴대폰 문자 인증을 먼저 완료해 주세요.');
+      return;
+    }
+    if (!nameValid) {
+      setError('가입한 이름(2~30자)을 입력해 주세요.');
+      return;
+    }
+    if (apiEnabled && !birthDateValid) {
+      setError('생년월일을 YYYY-MM-DD 형식으로 올바르게 입력해 주세요.');
+      return;
+    }
+    if (!validPw) {
+      setError(
+        apiEnabled
+          ? '새 비밀번호는 영문 대·소문자, 숫자, 특수문자를 포함한 8~64자(공백·한글 불가)여야 해요.'
+          : '새 비밀번호는 영문·숫자 포함 8자 이상이어야 해요.',
+      );
+      return;
+    }
+    if (!matchPw) {
+      setError('비밀번호 확인이 일치하지 않아요.');
+      return;
+    }
+
+    if (apiEnabled && verificationId) {
+      setSubmitting(true);
+      try {
+        await submitPasswordReset({
+          phone,
+          verificationId,
+          name: name.trim(),
+          birthDate: birthDate.trim(),
+          newPassword,
+        });
+        setDone(true);
+      } catch (err) {
+        if (isApiError(err)) {
+          // Per API-ACC-14: ACC_PASSWORD_SAME does NOT consume verificationId.
+          if (err.code === 'ACC_CODE_NOT_VERIFIED' || err.code === 'ACC_RESET_FAILED') {
+            setVerified(false);
+            setVerificationId(null);
+            setResetChallengeKey((prev) => prev + 1);
+          }
+        }
+        setError(getUserErrorMessage(err, '비밀번호를 재설정하지 못했어요.'));
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     const formatted = normalizePhone(phone);
     const exists = state.registeredAccounts.some(
       (acc) => normalizePhone(acc.phone) === formatted && acc.name === name.trim(),
@@ -1155,26 +1574,95 @@ export function ResetPassword() {
 
   if (done) {
     return (
-      <Page title="비밀번호 재설정 완료" subtitle="입력한 정보가 일치하면 새 비밀번호가 적용돼요.">
-        <Button title="로그인하러 가기" onPress={() => router.dismissTo('/')} />
+      <Page
+        title="비밀번호 재설정 완료"
+        subtitle={
+          apiEnabled
+            ? '새 비밀번호가 적용됐어요. 기존 로그인 세션은 모두 종료됐으니 다시 로그인해 주세요.'
+            : '입력한 정보가 일치하면 새 비밀번호가 적용돼요.'
+        }
+      >
+        <Button title="로그인하러 가기" onPress={() => router.replace({ pathname: '/citizen/[screen]', params: { screen: 'login' } })} />
       </Page>
     );
   }
 
   return (
-    <Page title="비밀번호 재설정" subtitle="휴대폰 문자 확인과 이름 확인 후 새 비밀번호를 설정할 수 있어요.">
-      <PhoneVerificationBlock
-        phone={phone}
-        onChangePhone={(next) => { setPhone(next); setVerified(false); }}
-        verified={verified}
-        onVerified={() => setVerified(true)}
-        onError={setError}
-      />
+    <Page
+      title="비밀번호 재설정"
+      subtitle={
+        apiEnabled
+          ? '휴대폰 문자 확인과 이름·생년월일 확인 후 새 비밀번호를 설정할 수 있어요.'
+          : '휴대폰 문자 확인과 이름 확인 후 새 비밀번호를 설정할 수 있어요.'
+      }
+    >
+      {apiEnabled ? (
+        <MoSmsVerificationBlock
+          key={`reset-pw-${resetChallengeKey}`}
+          phone={phone}
+          onChangePhone={(next) => { setPhone(next); setVerified(false); setVerificationId(null); }}
+          verified={verified}
+          showVerifiedTimer
+          onResetVerification={() => {
+            setVerified(false);
+            setVerificationId(null);
+            setResetChallengeKey((prev) => prev + 1);
+            setError('');
+          }}
+          onStartChallenge={startPasswordResetChallenge}
+          onCheckChallenge={async (challenge: PhoneChallengeResponse) => {
+            const res = await checkPhoneVerification({ verificationId: challenge.verificationId });
+            if (res.result === 'VERIFIED') {
+              setVerificationId(challenge.verificationId);
+              setVerified(true);
+            }
+            return { status: res.result };
+          }}
+          onError={setError}
+        />
+      ) : (
+        <PhoneVerificationBlock
+          phone={phone}
+          onChangePhone={(next) => { setPhone(next); setVerified(false); }}
+          verified={verified}
+          onVerified={() => setVerified(true)}
+          onError={setError}
+        />
+      )}
       <Field label="이름" placeholder="가입한 이름 입력" value={name} onChangeText={(v) => { setName(v); setError(''); }} />
-      <PasswordField label="새 비밀번호" placeholder="영문·숫자 포함 8자 이상" value={newPassword} onChangeText={(v) => { setNewPassword(v); setError(''); }} />
+      {apiEnabled ? (
+        <Field
+          label="생년월일"
+          placeholder="YYYY-MM-DD (예: 1995-04-12)"
+          keyboardType="number-pad"
+          maxLength={10}
+          value={birthDate}
+          onChangeText={(v) => { setBirthDate(formatBirthDateInput(v)); setError(''); }}
+        />
+      ) : null}
+      <PasswordField
+        label="새 비밀번호"
+        placeholder={apiEnabled ? '영문 대·소문자·숫자·특수문자 포함 8~64자' : '영문·숫자 포함 8자 이상'}
+        value={newPassword}
+        onChangeText={(v) => { setNewPassword(v); setError(''); }}
+      />
+      {apiEnabled ? (
+        <View style={signUpStyles.rulesRow}>
+          <RuleBadge label="8~64자" ok={pwRules.hasLength} />
+          <RuleBadge label="대문자" ok={pwRules.hasUpper} />
+          <RuleBadge label="소문자" ok={pwRules.hasLower} />
+          <RuleBadge label="숫자" ok={pwRules.hasNumber} />
+          <RuleBadge label="특수문자" ok={pwRules.hasSpecial} />
+          <RuleBadge label="공백·한글 제외" ok={pwRules.noWhitespaceOrKorean} />
+        </View>
+      ) : null}
       <PasswordField label="새 비밀번호 확인" placeholder="새 비밀번호 한 번 더 입력" value={confirmPassword} onChangeText={(v) => { setConfirmPassword(v); setError(''); }} />
       {error ? <View accessibilityLiveRegion="polite"><TextLine kind="danger">{error}</TextLine></View> : null}
-      <Button title="비밀번호 재설정" disabled={!verified || name.trim().length < 2 || !validPw || !matchPw} onPress={submit} />
+      <Button
+        title={submitting ? '재설정 중...' : '비밀번호 재설정'}
+        disabled={submitting || !verified || !nameValid || !birthDateValid || !validPw || !matchPw}
+        onPress={() => { void submit(); }}
+      />
     </Page>
   );
 }
@@ -1443,6 +1931,7 @@ const authStyles = StyleSheet.create({
   },
   demoFillText: { ...type.label, color: color.accent, fontSize: 12, lineHeight: 18 },
   demoText: { ...type.caption, color: color.muted },
+  recoveryCodeText: { ...type.heading, color: color.ink, fontVariant: ['tabular-nums'], letterSpacing: 1 },
 });
 
 const termsStyles = StyleSheet.create({

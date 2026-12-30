@@ -23,6 +23,51 @@ export function isDomesticPhoneValid(raw: string): boolean {
   return /^010\d{8}$/.test(normalizeDomesticPhoneDigits(raw));
 }
 
+/** Auto-format digits into YYYY-MM-DD for birthDate inputs. */
+export function formatBirthDateInput(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 8);
+  if (digits.length <= 4) return digits;
+  if (digits.length <= 6) return `${digits.slice(0, 4)}-${digits.slice(4)}`;
+  return `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6)}`;
+}
+
+/** Current date in KST (UTC+9) formatted as YYYY-MM-DD (D-ACC-92). */
+export function todayKstDateString(nowMs = Date.now()): string {
+  const kst = new Date(nowMs + 9 * 60 * 60 * 1000);
+  const y = kst.getUTCFullYear();
+  const m = String(kst.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(kst.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Validates YYYY-MM-DD real calendar date and <= today in KST (D-ACC-92).
+ */
+export function isBirthDateValid(raw: string, nowMs = Date.now()): boolean {
+  const trimmed = raw.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 1900 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return false;
+  }
+  return trimmed <= todayKstDateString(nowMs);
+}
+
+export function isCitizenNameValid(raw: string): boolean {
+  const trimmed = raw.trim();
+  return trimmed.length >= 2 && trimmed.length <= 30;
+}
+
 export type PasswordRuleCheck = {
   hasLength: boolean;
   hasUpper: boolean;
