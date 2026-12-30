@@ -231,14 +231,14 @@ async function performReportFetch<TEnvelope>(params: {
   path: string;
   method?: 'GET' | 'POST';
   tenantId: string;
-  accessToken: string;
+  accessToken?: string;
   idempotencyKey?: string;
   query?: Record<string, string | number | undefined>;
   body?: unknown;
   timeoutMs?: number;
 }): Promise<{ status: number; envelope: TEnvelope }> {
   const requestGen = getAuthGeneration();
-  let activeToken = params.accessToken;
+  let activeToken = params.accessToken ?? '';
   const currentSession = getMemoryAuthSession() ?? (await loadAuthSession());
   if (currentSession && getAuthGeneration() === requestGen) {
     activeToken = currentSession.accessToken;
@@ -270,6 +270,14 @@ async function performReportFetch<TEnvelope>(params: {
     }
   }
 
+  if (!activeToken.trim()) {
+    throw new ReportApiError({
+      status: 401,
+      code: 'GWY_AUTH_REQUIRED',
+      message: '로그인이 필요합니다. 다시 로그인해 주세요.',
+    });
+  }
+
   try {
     return await executeReportFetch<TEnvelope>({ ...params, accessToken: activeToken });
   } catch (error) {
@@ -287,7 +295,21 @@ async function performReportFetch<TEnvelope>(params: {
         if (!refreshed || getAuthGeneration() !== requestGen) {
           throw error;
         }
-        return executeReportFetch<TEnvelope>({ ...params, accessToken: refreshed.accessToken });
+        try {
+          return await executeReportFetch<TEnvelope>({
+            ...params,
+            accessToken: refreshed.accessToken,
+          });
+        } catch (retryError) {
+          if (
+            retryError instanceof ReportApiError &&
+            retryError.status === 401 &&
+            retryError.code !== 'GWY_TOKEN_EXPIRED'
+          ) {
+            await clearAuthSessionIfGeneration(requestGen);
+          }
+          throw retryError;
+        }
       }
       await clearAuthSessionIfGeneration(requestGen);
     }
@@ -390,7 +412,7 @@ export function validateCreateReportRequest(tenantId: string, body: CreateReport
 export async function createReport(params: {
   tenantId: string;
   idempotencyKey: string;
-  accessToken: string;
+  accessToken?: string;
   body: CreateReportRequest;
 }): Promise<CreateReportResult> {
   const trimmedKey = params.idempotencyKey.trim();
@@ -433,7 +455,7 @@ export async function createReport(params: {
  */
 export async function listMyReports(params: {
   tenantId: string;
-  accessToken: string;
+  accessToken?: string;
 } & ListMyReportsParams): Promise<ListMyReportsResponse> {
   const size = params.size !== undefined ? Math.min(50, Math.max(1, Math.floor(params.size))) : 20;
   const { envelope } = await performReportFetch<ListMyReportsResponse>({
@@ -462,7 +484,7 @@ export async function listMyReports(params: {
 export async function getMyReportDetail(params: {
   tenantId: string;
   reportId: string;
-  accessToken: string;
+  accessToken?: string;
 }): Promise<MyReportDetail> {
   const encodedId = encodeURIComponent(params.reportId.trim());
   const { envelope } = await performReportFetch<{ data: MyReportDetail }>({
@@ -491,7 +513,7 @@ export function compareReportNewestFirst(a: MyReportSummary, b: MyReportSummary)
  */
 export async function listMyReportsAcrossTenants(params: {
   tenantIds: readonly string[];
-  accessToken: string;
+  accessToken?: string;
   status?: ReportStatus;
   reportType?: ReportType;
   size?: number;

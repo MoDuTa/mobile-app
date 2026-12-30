@@ -162,23 +162,23 @@ async function resolveCurrentCoordinates(fallback?: { latitude: number; longitud
 function RemoteReportDetailView({
   tenantId,
   reportId,
-  accessToken,
+  isAuthenticated,
 }: {
   tenantId: string;
   reportId: string;
-  accessToken: string | null;
+  isAuthenticated: boolean;
 }) {
   const [detail, setDetail] = useState<MyReportDetail | null>(null);
-  const [loading, setLoading] = useState(Boolean(accessToken));
-  const [error, setError] = useState(accessToken ? '' : '로그인이 필요합니다. 다시 로그인해 주세요.');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [reloadSeq, setReloadSeq] = useState(0);
 
   useEffect(() => {
-    if (!accessToken) {
+    if (!isAuthenticated) {
       return;
     }
     let active = true;
-    getMyReportDetail({ tenantId, reportId, accessToken })
+    getMyReportDetail({ tenantId, reportId })
       .then((data) => {
         if (!active) return;
         setDetail(data);
@@ -196,10 +196,10 @@ function RemoteReportDetailView({
     return () => {
       active = false;
     };
-  }, [accessToken, reportId, tenantId, reloadSeq]);
+  }, [isAuthenticated, reportId, tenantId, reloadSeq]);
 
   const handleRetry = () => {
-    if (!accessToken) {
+    if (!isAuthenticated) {
       setError('로그인이 필요합니다. 다시 로그인해 주세요.');
       return;
     }
@@ -207,6 +207,18 @@ function RemoteReportDetailView({
     setError('');
     setReloadSeq((seq) => seq + 1);
   };
+
+  if (!isAuthenticated) {
+    return (
+      <Page title="신고 상세">
+        <Empty
+          title="신고를 조회할 수 없어요"
+          description="로그인이 필요합니다. 다시 로그인해 주세요."
+        />
+        <Button title="다시 불러오기" secondary onPress={handleRetry} />
+      </Page>
+    );
+  }
 
   if (loading) {
     return (
@@ -357,10 +369,9 @@ export function Report({ id }: { id?: string }) {
   const isIndexScreen = !remoteDetailTarget && !existingReport && !contextual && !category;
 
   useEffect(() => {
-    if (!isIndexScreen || !isRemoteMode || !auth.accessToken || isWithdrawing) return;
+    if (!isIndexScreen || !isRemoteMode || isWithdrawing) return;
     let active = true;
     const seq = ++listRequestSeqRef.current;
-    const token = auth.accessToken;
 
     (async () => {
       let extraTenants: string[] = [];
@@ -376,10 +387,10 @@ export function Report({ id }: { id?: string }) {
         extraTenants = [];
       }
       if (!active || listRequestSeqRef.current !== seq) return;
+      setLoadingMore(false);
       const tenantIds = mergeQueryTenantCodes(extraTenants);
       const res = await listMyReportsAcrossTenants({
         tenantIds,
-        accessToken: token,
         status: statusFilter === 'ALL' ? undefined : statusFilter,
         reportType: typeFilter === 'ALL' ? undefined : typeFilter,
         size: 20,
@@ -391,12 +402,13 @@ export function Report({ id }: { id?: string }) {
       setHasLoadedList(true);
     })().finally(() => {
       if (!active || listRequestSeqRef.current !== seq) return;
+      setLoadingMore(false);
       setLoadingList(false);
     });
     return () => {
       active = false;
     };
-  }, [isIndexScreen, isRemoteMode, isWithdrawing, statusFilter, typeFilter, auth.accessToken, listReloadSeq]);
+  }, [isIndexScreen, isRemoteMode, isWithdrawing, statusFilter, typeFilter, listReloadSeq]);
 
   const reloadRemoteReports = () => {
     setLoadingMore(false);
@@ -405,7 +417,7 @@ export function Report({ id }: { id?: string }) {
   };
 
   const loadMoreRemoteReports = async () => {
-    if (!auth.accessToken || isWithdrawing || loadingMore) return;
+    if (!isRemoteMode || isWithdrawing || loadingMore) return;
     const seq = listRequestSeqRef.current;
     setLoadingMore(true);
     try {
@@ -415,7 +427,6 @@ export function Report({ id }: { id?: string }) {
       );
       const res = await listMyReportsAcrossTenants({
         tenantIds,
-        accessToken: auth.accessToken,
         status: statusFilter === 'ALL' ? undefined : statusFilter,
         reportType: typeFilter === 'ALL' ? undefined : typeFilter,
         size: 20,
@@ -472,7 +483,7 @@ export function Report({ id }: { id?: string }) {
       <RemoteReportDetailView
         tenantId={remoteDetailTarget.tenantId}
         reportId={remoteDetailTarget.reportId}
-        accessToken={auth.accessToken}
+        isAuthenticated={isRemoteMode}
       />
     );
   }
@@ -1161,10 +1172,12 @@ export function Report({ id }: { id?: string }) {
                   value={opt.code === selectedTenantCode ? '선택됨' : undefined}
                   icon="pin"
                   onPress={() => {
-                    setSelectedTenantCode(opt.code);
+                    if (opt.code !== selectedTenantCode) {
+                      setSelectedTenantCode(opt.code);
+                      invalidateIdempotencyKey();
+                    }
                     setShowTenants(false);
                     setError('');
-                    invalidateIdempotencyKey();
                   }}
                 />
               ))
@@ -1197,10 +1210,12 @@ export function Report({ id }: { id?: string }) {
                   detail={station.address}
                   icon="pin"
                   onPress={() => {
-                    setStationId(station.id);
+                    if (station.id !== stationId) {
+                      setStationId(station.id);
+                      invalidateIdempotencyKey();
+                    }
                     setShowStations(false);
                     setError('');
-                    invalidateIdempotencyKey();
                   }}
                 />
               ))
@@ -1234,9 +1249,11 @@ export function Report({ id }: { id?: string }) {
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
                   onPress={() => {
-                    setFaultPart(part.id);
+                    if (part.id !== faultPart) {
+                      setFaultPart(part.id);
+                      invalidateIdempotencyKey();
+                    }
                     setError('');
-                    invalidateIdempotencyKey();
                   }}
                   style={[reportStyles.partChip, active && reportStyles.partChipActive]}
                 >
