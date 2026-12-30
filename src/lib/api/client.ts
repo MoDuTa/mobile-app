@@ -274,8 +274,11 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
       // Gateway API 2.2: only GWY_TOKEN_EXPIRED warrants token refresh.
       // GWY_SESSION_ENDED / GWY_AUTH_REQUIRED end the local session immediately.
       if (error.code === 'GWY_TOKEN_EXPIRED') {
+        if (getAuthGeneration() !== requestGen) {
+          throw error;
+        }
         const refreshed = await refreshAuthSessionSingleFlight();
-        if (!refreshed) {
+        if (!refreshed || getAuthGeneration() !== requestGen) {
           throw error;
         }
         return performFetch<T>(path, options, refreshed.accessToken);
