@@ -2,6 +2,25 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
 import {
+  completeFirstLogin,
+  startFirstLoginChallenge,
+  submitFirstLoginConsent,
+  verifyFirstLoginIdentity,
+} from '@/features/account/api';
+import { consumeFirstLoginHandoff } from '@/features/account/handoff';
+import { MoSmsVerificationBlock } from '@/features/account/mo-sms-verification';
+import { PolicyConsentList } from '@/features/account/policy-consent-list';
+import type { ConsentSubmission, PhoneChallengeResponse } from '@/features/account/types';
+import {
+  checkCitizenPasswordRules,
+  formatBirthDateInput,
+  isBirthDateValid,
+  isCitizenLoginIdValid,
+  isCitizenNameValid,
+} from '@/features/account/validation';
+import { isApiConfigured } from '@/lib/api/config';
+import { getUserErrorMessage, isApiError } from '@/lib/api/errors';
+import {
   completeFirstLoginMigration,
   normalizePhone,
   open,
@@ -57,11 +76,29 @@ function isLoginIdValid(raw: string) {
 // =========================================================================
 export function FirstLoginMigration() {
   const { state, change } = useCitizen();
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const apiEnabled = isApiConfigured();
+  const [initialHandoff] = useState(() => consumeFirstLoginHandoff());
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(() => {
+    if (!initialHandoff) return 1;
+    return initialHandoff.nextStep === 'COMPLETION' ? 3 : 2;
+  });
 
-  // Step 1: 휴대폰 문자 확인 + 이름 대조
-  const [phone, setPhone] = useState('');
-  const [name, setName] = useState('');
+  // Step 1: 휴대폰 문자 확인 + 이름·생년월일 대조 (API-ACC-16·17)
+  const [phone, setPhone] = useState(() => initialHandoff?.phone ?? '');
+  const [name, setName] = useState(() => initialHandoff?.name ?? '');
+  const [birthDate, setBirthDate] = useState('');
+  const [challenge, setChallenge] = useState<PhoneChallengeResponse | null>(null);
+  const [challengeKey, setChallengeKey] = useState(0);
+  const [firstLoginProof, setFirstLoginProof] = useState<string | null>(() => initialHandoff?.firstLoginProof ?? null);
+  const [flowId, setFlowId] = useState<string | null>(() => initialHandoff?.flowId ?? null);
+  const [consentRetry, setConsentRetry] = useState(() => initialHandoff?.nextStep === 'CONSENT_RETRY');
+  const [consentApproved, setConsentApproved] = useState(() => initialHandoff?.nextStep === 'COMPLETION');
+  const [consentReloadKey, setConsentReloadKey] = useState(0);
+  const [policyConsent, setPolicyConsent] = useState<ConsentSubmission | null>(null);
+  const [alreadyActive, setAlreadyActive] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  // Demo-only SMS state
   const [sentCode, setSentCode] = useState<string | null>(null);
   const [codeInput, setCodeInput] = useState('');
   const [expiresLeft, setExpiresLeft] = useState(0);
@@ -78,27 +115,44 @@ export function FirstLoginMigration() {
   const [showPw, setShowPw] = useState(false);
 
   // Step 4: 전환 완료 + 복구 코드 (1회 노출)
-  const [recoveryCode, setRecoveryCode] = useState('');
+  const [recoveryCode, setRecoveryCode] = useState<string | null>('');
   const [completedLoginId, setCompletedLoginId] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!sentCode || step !== 1) return;
+    if (apiEnabled || !sentCode || step !== 1) return;
     if (expiresLeft <= 0 && cooldownLeft <= 0) return;
     const timer = setInterval(() => {
       setExpiresLeft((prev) => (prev > 0 ? prev - 1 : 0));
       setCooldownLeft((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
     return () => clearInterval(timer);
-  }, [sentCode, step, expiresLeft, cooldownLeft]);
+  }, [apiEnabled, sentCode, step, expiresLeft, cooldownLeft]);
 
-  const allConsentsOk = consents.service && consents.privacy && consents.location;
-  const loginIdValid = isLoginIdValid(loginId);
+  const nameValid = isCitizenNameValid(name);
+  const birthDateValid = !apiEnabled || isBirthDateValid(birthDate);
+  const allConsentsOk = apiEnabled
+    ? (consentRetry || Boolean(policyConsent))
+    : (consents.service && consents.privacy && consents.location);
+  const loginIdValid = apiEnabled ? isCitizenLoginIdValid(loginId) : isLoginIdValid(loginId);
+  const pwRules = checkCitizenPasswordRules(password, { loginId, phone });
   const hasMinLen = password.length >= 8;
   const hasLetter = /[A-Za-z]/.test(password);
   const hasNumber = /\d/.test(password);
-  const passwordValid = hasMinLen && hasLetter && hasNumber;
+  const passwordValid = apiEnabled ? pwRules.isValid : (hasMinLen && hasLetter && hasNumber);
   const passwordsMatch = password.length > 0 && password === passwordConfirm;
+
+  function resetToStep1(message?: string) {
+    setChallenge(null);
+    setChallengeKey((prev) => prev + 1);
+    setFirstLoginProof(null);
+    setFlowId(null);
+    setConsentRetry(false);
+    setConsentApproved(false);
+    setPolicyConsent(null);
+    setStep(1);
+    if (message) setError(message);
+  }
 
   function sendSmsChallenge() {
     setError('');
@@ -114,8 +168,74 @@ export function FirstLoginMigration() {
     setCooldownLeft(60);
   }
 
-  function verifyFirstLogin() {
+  async function verifyFirstLogin() {
     setError('');
+    if (apiEnabled) {
+      if (!challenge) {
+        setError('먼저 문자 확인을 시작하고 문자를 발송해 주세요.');
+        return;
+      }
+      if (!nameValid) {
+        setError('기존 기관에 등록된 이름(2~30자)을 입력해 주세요.');
+        return;
+      }
+      if (!birthDateValid) {
+        setError('생년월일을 YYYY-MM-DD 형식으로 올바르게 입력해 주세요.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const res = await verifyFirstLoginIdentity({
+          phone,
+          verificationId: challenge.verificationId,
+          name: name.trim(),
+          birthDate: birthDate.trim(),
+        });
+        if (res.result === 'PENDING') {
+          setError('아직 문자가 도착하지 않았어요. 문자를 보낸 뒤 잠시 후 다시 확인해 주세요.');
+          return;
+        }
+        if (res.result === 'CODE_UNUSABLE') {
+          setChallenge(null);
+          setChallengeKey((prev) => prev + 1);
+          setError('인증 요청이 만료되었거나 사용할 수 없어요. 문자 확인을 다시 시작해 주세요.');
+          return;
+        }
+        if (res.nextStep === 'LOGIN') {
+          setAlreadyActive(true);
+          return;
+        }
+        if (!res.firstLoginProof || !res.flowId) {
+          setError('인증 결과를 확인하지 못했어요. 다시 시도해 주세요.');
+          return;
+        }
+        setFirstLoginProof(res.firstLoginProof);
+        setFlowId(res.flowId);
+        if (res.nextStep === 'COMPLETION') {
+          setConsentApproved(true);
+          setStep(3);
+        } else if (res.nextStep === 'CONSENT_RETRY') {
+          setConsentApproved(false);
+          setConsentRetry(true);
+          setStep(2);
+        } else {
+          setConsentApproved(false);
+          setConsentRetry(false);
+          setStep(2);
+        }
+      } catch (err) {
+        if (isApiError(err) && err.code === 'ACC_FIRST_LOGIN_IDENTITY_MISMATCH') {
+          // Per API-ACC-17: mismatch consumes the SMS challenge.
+          setChallenge(null);
+          setChallengeKey((prev) => prev + 1);
+        }
+        setError(getUserErrorMessage(err, '본인 확인에 실패했어요.'));
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     if (!sentCode) {
       setError('먼저 문자 확인을 시작해 주세요.');
       return;
@@ -136,10 +256,10 @@ export function FirstLoginMigration() {
 
     const formattedPhone = normalizePhone(phone);
     // 이미 정상 계정으로 전환 완료된 경우 (nextStep = LOGIN)
-    const alreadyActive = state.registeredAccounts.find(
+    const alreadyActiveDemo = state.registeredAccounts.find(
       (acc) => normalizePhone(acc.phone) === formattedPhone && acc.name.replace(/\s+/g, '') === cleanName,
     );
-    if (alreadyActive) {
+    if (alreadyActiveDemo) {
       setError('이미 정상 전환된 계정이에요. 일반 로그인 화면에서 아이디·비밀번호로 로그인해 주세요.');
       return;
     }
@@ -157,32 +277,123 @@ export function FirstLoginMigration() {
     setStep(2);
   }
 
-  function submitConsents() {
+  async function submitConsents() {
     setError('');
     if (!allConsentsOk) {
-      setError('필수 약관 3종에 모두 동의해 주세요.');
+      setError('필수 약관에 모두 동의해 주세요.');
+      return;
+    }
+    if (apiEnabled) {
+      if (!firstLoginProof) {
+        resetToStep1('인증이 만료됐어요. 전화번호 인증부터 다시 진행해 주세요.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const res = await submitFirstLoginConsent(
+          consentRetry
+            ? { firstLoginProof }
+            : { firstLoginProof, consent: policyConsent ?? undefined },
+        );
+        if (res.result === 'PENDING') {
+          setConsentRetry(true);
+          setError('동의 승인 결과를 확인하고 있어요. 잠시 후 다시 확인해 주세요.');
+          return;
+        }
+        setConsentRetry(false);
+        setConsentApproved(true);
+        setStep(3);
+      } catch (err) {
+        if (isApiError(err)) {
+          if (err.code === 'ACC_FIRST_LOGIN_PROOF_INVALID' || err.code === 'ACC_FIRST_LOGIN_UNAVAILABLE') {
+            resetToStep1(getUserErrorMessage(err));
+            return;
+          }
+          if (err.code === 'ACC_CONSENT_INPUT_CONFLICT') {
+            setConsentRetry(true);
+            setError('이미 제출된 동의 신청이 있어요. 아래 버튼으로 기존 동의 결과를 확인해 주세요.');
+            return;
+          }
+          if (err.code === 'ACC_CONSENT_REJECTED') {
+            setConsentRetry(false);
+            setPolicyConsent(null);
+            setConsentReloadKey((prev) => prev + 1);
+            setError(getUserErrorMessage(err));
+            return;
+          }
+        }
+        setError(getUserErrorMessage(err, '동의 제출에 실패했어요.'));
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
     setStep(3);
   }
 
-  function completeMigration() {
+  async function completeMigration() {
     setError('');
     const normalizedId = loginId.trim().toLowerCase();
     if (!loginIdValid) {
-      setError('아이디는 영문 소문자·숫자·밑줄(_)로 4~20자 입력해 주세요.');
+      setError(
+        apiEnabled
+          ? '아이디는 영문 소문자로 시작하는 영문 소문자·숫자 5~20자(밑줄 불가)로 입력해 주세요.'
+          : '아이디는 영문 소문자·숫자·밑줄(_)로 4~20자 입력해 주세요.',
+      );
       return;
     }
-    if (normalizedId === 'admin' || state.registeredAccounts.some((acc) => acc.loginId.toLowerCase() === normalizedId)) {
+    if (!apiEnabled && (normalizedId === 'admin' || state.registeredAccounts.some((acc) => acc.loginId.toLowerCase() === normalizedId))) {
       setError('이미 사용 중인 아이디예요. 다른 아이디를 입력해 주세요.');
       return;
     }
     if (!passwordValid) {
-      setError('비밀번호는 영문과 숫자를 포함해 8자 이상이어야 해요.');
+      setError(
+        apiEnabled
+          ? '비밀번호는 영문 대·소문자, 숫자, 특수문자를 포함한 8~64자(공백·한글 불가, 아이디·전화번호와 다름)여야 해요.'
+          : '비밀번호는 영문과 숫자를 포함해 8자 이상이어야 해요.',
+      );
       return;
     }
     if (!passwordsMatch) {
       setError('비밀번호 확인이 일치하지 않아요.');
+      return;
+    }
+
+    if (apiEnabled) {
+      if (!firstLoginProof) {
+        resetToStep1('인증이 만료됐어요. 전화번호 인증부터 다시 진행해 주세요.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const res = await completeFirstLogin({
+          firstLoginProof,
+          loginId: normalizedId,
+          newPassword: password,
+        });
+        if (res.result === 'ALREADY_ACTIVE') {
+          setAlreadyActive(true);
+          return;
+        }
+        setCompletedLoginId(normalizedId);
+        setRecoveryCode(res.recoveryCode);
+        setStep(4);
+      } catch (err) {
+        if (isApiError(err)) {
+          if (err.code === 'ACC_FIRST_LOGIN_PROOF_INVALID' || err.code === 'ACC_FIRST_LOGIN_UNAVAILABLE') {
+            resetToStep1(getUserErrorMessage(err));
+            return;
+          }
+          if (err.code === 'ACC_CONSENT_NOT_APPROVED') {
+            setStep(2);
+            setError(getUserErrorMessage(err));
+            return;
+          }
+        }
+        setError(getUserErrorMessage(err, '계정 전환을 완료하지 못했어요.'));
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
 
@@ -202,6 +413,20 @@ export function FirstLoginMigration() {
     setStep(4);
   }
 
+  if (alreadyActive) {
+    return (
+      <Page
+        title="이미 전환된 계정이에요"
+        subtitle="일반 로그인 화면에서 설정한 아이디와 비밀번호로 로그인해 주세요."
+      >
+        <Button
+          title="로그인하러 가기"
+          onPress={() => router.replace({ pathname: '/citizen/[screen]', params: { screen: 'login' } })}
+        />
+      </Page>
+    );
+  }
+
   if (step === 4) {
     return (
       <Page
@@ -210,7 +435,7 @@ export function FirstLoginMigration() {
         footer={
           <Button
             title="로그인하러 가기"
-            onPress={() => router.dismissTo('/')}
+            onPress={() => router.replace({ pathname: '/citizen/[screen]', params: { screen: 'login' } })}
           />
         }
       >
@@ -224,13 +449,15 @@ export function FirstLoginMigration() {
           </TextLine>
         </View>
 
-        <View style={styles.recoveryCard}>
-          <Chip tone="amber">1회성 복구 코드 · 지금만 표시됨</Chip>
-          <Copy style={styles.recoveryCode}>{recoveryCode}</Copy>
-          <TextLine kind="muted">
-            휴대폰 번호 변경이나 계정 복구 시 필요한 코드예요. 이 화면을 벗어나면 다시 볼 수 없으니 안전한 곳에 보관해 주세요.
-          </TextLine>
-        </View>
+        {recoveryCode ? (
+          <View style={styles.recoveryCard}>
+            <Chip tone="amber">1회성 복구 코드 · 지금만 표시됨</Chip>
+            <Copy selectable style={styles.recoveryCode}>{recoveryCode}</Copy>
+            <TextLine kind="muted">
+              휴대폰 번호 변경이나 계정 복구 시 필요한 코드예요. 이 화면을 벗어나면 다시 볼 수 없으니 안전한 곳에 보관해 주세요.
+            </TextLine>
+          </View>
+        ) : null}
 
         <Card>
           <InfoRow label="로그인 아이디" value={completedLoginId} />
@@ -245,30 +472,63 @@ export function FirstLoginMigration() {
       title="이관 회원 첫 로그인"
       subtitle={
         step === 1
-          ? '기존 지자체 서비스에서 이관된 휴대폰 번호와 이름을 확인해 주세요.'
+          ? apiEnabled
+            ? '기존 지자체 서비스에서 이관된 휴대폰 번호, 이름, 생년월일을 확인해 주세요.'
+            : '기존 지자체 서비스에서 이관된 휴대폰 번호와 이름을 확인해 주세요.'
           : step === 2
             ? '모두타 서비스 이용을 위해 필수 약관에 동의해 주세요.'
             : '앞으로 모두타에서 사용할 아이디와 비밀번호를 설정해 주세요.'
       }
       footer={
         step === 1 ? (
-          <Button title="본인 확인 및 다음" disabled={!sentCode || codeInput.length !== 6 || name.trim().length < 2} onPress={verifyFirstLogin} />
+          <Button
+            title={submitting ? '확인 중...' : '본인 확인 및 다음'}
+            disabled={
+              submitting ||
+              (apiEnabled
+                ? (!challenge || !nameValid || !birthDateValid)
+                : (!sentCode || codeInput.length !== 6 || name.trim().length < 2))
+            }
+            onPress={() => { void verifyFirstLogin(); }}
+          />
         ) : step === 2 ? (
           <View style={styles.footerRow}>
-            <View style={styles.footerHalf}><Button title="이전" secondary onPress={() => { setError(''); setStep(1); }} /></View>
-            <View style={styles.footerHalf}><Button title="동의하고 다음" disabled={!allConsentsOk} onPress={submitConsents} /></View>
+            <View style={styles.footerHalf}>
+              <Button title="이전" secondary disabled={submitting} onPress={() => { setError(''); setStep(1); }} />
+            </View>
+            <View style={styles.footerHalf}>
+              <Button
+                title={submitting ? '처리 중...' : consentRetry ? '동의 결과 다시 확인' : '동의하고 다음'}
+                disabled={submitting || !allConsentsOk}
+                onPress={() => { void submitConsents(); }}
+              />
+            </View>
           </View>
+        ) : apiEnabled && consentApproved ? (
+          <Button
+            title={submitting ? '전환 중...' : '계정 전환 완료'}
+            disabled={submitting || !loginIdValid || !passwordValid || !passwordsMatch}
+            onPress={() => { void completeMigration(); }}
+          />
         ) : (
           <View style={styles.footerRow}>
-            <View style={styles.footerHalf}><Button title="이전" secondary onPress={() => { setError(''); setStep(2); }} /></View>
-            <View style={styles.footerHalf}><Button title="계정 전환 완료" disabled={!loginIdValid || !passwordValid || !passwordsMatch} onPress={completeMigration} /></View>
+            <View style={styles.footerHalf}>
+              <Button title="이전" secondary disabled={submitting} onPress={() => { setError(''); setStep(2); }} />
+            </View>
+            <View style={styles.footerHalf}>
+              <Button
+                title={submitting ? '전환 중...' : '계정 전환 완료'}
+                disabled={submitting || !loginIdValid || !passwordValid || !passwordsMatch}
+                onPress={() => { void completeMigration(); }}
+              />
+            </View>
           </View>
         )
       }
     >
       <View style={styles.stepper}>
         {[
-          { n: 1, label: '번호·이름 확인' },
+          { n: 1, label: '본인 확인' },
           { n: 2, label: '필수 약관' },
           { n: 3, label: '아이디·비밀번호' },
         ].map((item) => (
@@ -283,76 +543,92 @@ export function FirstLoginMigration() {
 
       {step === 1 ? (
         <View style={styles.section}>
-          <View style={styles.demoBox}>
-            <View style={styles.demoHeader}>
-              <Chip tone="plain">이관 회원 체험 안내</Chip>
-              <TouchableOpacity
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                onPress={() => {
-                  setPhone(demoMigratedCitizen.phone);
-                  setName(demoMigratedCitizen.name);
-                  setError('');
-                }}
-                style={styles.demoFillBtn}
-              >
-                <Copy style={styles.demoFillText}>예시 자동 입력</Copy>
-              </TouchableOpacity>
-            </View>
-            <Copy style={styles.demoText}>
-              휴대폰 {demoMigratedCitizen.phone} · 이름 {demoMigratedCitizen.name}으로 기존 지자체 이관 회원 첫 로그인을 체험할 수 있어요.
-            </Copy>
-          </View>
-
-          <Field
-            label="이관된 휴대폰 번호"
-            placeholder="010-1111-2222"
-            keyboardType="phone-pad"
-            value={phone}
-            onChangeText={(v) => { setPhone(v); setSentCode(null); setCodeInput(''); setError(''); }}
-          />
-          <Button
-            title={
-              sentCode
-                ? cooldownLeft > 0
-                  ? `인증 문자 재발송 (${cooldownLeft}초 대기)`
-                  : '인증 문자 재발송'
-                : '문자 확인 시작'
-            }
-            secondary={Boolean(sentCode)}
-            disabled={!phone.trim() || cooldownLeft > 0}
-            onPress={sendSmsChallenge}
-          />
-
-          {sentCode ? (
-            <View style={styles.codeBox}>
-              <View style={styles.demoHeader}>
-                <Chip>체험 SMS 인증번호</Chip>
-                <Copy style={[styles.timerText, expiresLeft <= 30 && styles.timerWarn]}>
-                  남은 시간 {formatTimer(expiresLeft)}
+          {apiEnabled ? (
+            <MoSmsVerificationBlock
+              key={`first-login-${challengeKey}`}
+              label="이관된 휴대폰 번호"
+              phone={phone}
+              onChangePhone={(v) => { setPhone(v); setChallenge(null); setError(''); }}
+              verified={false}
+              onStartChallenge={startFirstLoginChallenge}
+              onChallengeChange={setChallenge}
+              onError={setError}
+              autoCheckOnResume={false}
+            />
+          ) : (
+            <>
+              <View style={styles.demoBox}>
+                <View style={styles.demoHeader}>
+                  <Chip tone="plain">이관 회원 체험 안내</Chip>
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setPhone(demoMigratedCitizen.phone);
+                      setName(demoMigratedCitizen.name);
+                      setError('');
+                    }}
+                    style={styles.demoFillBtn}
+                  >
+                    <Copy style={styles.demoFillText}>예시 자동 입력</Copy>
+                  </TouchableOpacity>
+                </View>
+                <Copy style={styles.demoText}>
+                  휴대폰 {demoMigratedCitizen.phone} · 이름 {demoMigratedCitizen.name}으로 기존 지자체 이관 회원 첫 로그인을 체험할 수 있어요.
                 </Copy>
               </View>
-              <Copy style={styles.demoText}>
-                인증번호 <Copy style={styles.codeValue}>{sentCode}</Copy>가 발급됐어요.
-              </Copy>
-              <TouchableOpacity
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                onPress={() => { setCodeInput(sentCode); setError(''); }}
-                style={styles.demoFillBtn}
-              >
-                <Copy style={styles.demoFillText}>인증번호 자동 입력</Copy>
-              </TouchableOpacity>
+
               <Field
-                label="문자 인증번호 6자리"
-                placeholder="숫자 6자리 입력"
-                keyboardType="number-pad"
-                maxLength={6}
-                value={codeInput}
-                onChangeText={(v) => { setCodeInput(v.replace(/\D/g, '')); setError(''); }}
+                label="이관된 휴대폰 번호"
+                placeholder="010-1111-2222"
+                keyboardType="phone-pad"
+                value={phone}
+                onChangeText={(v) => { setPhone(v); setSentCode(null); setCodeInput(''); setError(''); }}
               />
-            </View>
-          ) : null}
+              <Button
+                title={
+                  sentCode
+                    ? cooldownLeft > 0
+                      ? `인증 문자 재발송 (${cooldownLeft}초 대기)`
+                      : '인증 문자 재발송'
+                    : '문자 확인 시작'
+                }
+                secondary={Boolean(sentCode)}
+                disabled={!phone.trim() || cooldownLeft > 0}
+                onPress={sendSmsChallenge}
+              />
+
+              {sentCode ? (
+                <View style={styles.codeBox}>
+                  <View style={styles.demoHeader}>
+                    <Chip>체험 SMS 인증번호</Chip>
+                    <Copy style={[styles.timerText, expiresLeft <= 30 && styles.timerWarn]}>
+                      남은 시간 {formatTimer(expiresLeft)}
+                    </Copy>
+                  </View>
+                  <Copy style={styles.demoText}>
+                    인증번호 <Copy style={styles.codeValue}>{sentCode}</Copy>가 발급됐어요.
+                  </Copy>
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    onPress={() => { setCodeInput(sentCode); setError(''); }}
+                    style={styles.demoFillBtn}
+                  >
+                    <Copy style={styles.demoFillText}>인증번호 자동 입력</Copy>
+                  </TouchableOpacity>
+                  <Field
+                    label="문자 인증번호 6자리"
+                    placeholder="숫자 6자리 입력"
+                    keyboardType="number-pad"
+                    maxLength={6}
+                    value={codeInput}
+                    onChangeText={(v) => { setCodeInput(v.replace(/\D/g, '')); setError(''); }}
+                  />
+                </View>
+              ) : null}
+            </>
+          )}
 
           <Field
             label="이름"
@@ -360,72 +636,101 @@ export function FirstLoginMigration() {
             value={name}
             onChangeText={(v) => { setName(v); setError(''); }}
           />
+          {apiEnabled ? (
+            <Field
+              label="생년월일"
+              placeholder="YYYY-MM-DD (예: 1990-03-15)"
+              keyboardType="number-pad"
+              maxLength={10}
+              value={birthDate}
+              onChangeText={(v) => { setBirthDate(formatBirthDateInput(v)); setError(''); }}
+            />
+          ) : null}
         </View>
       ) : null}
 
       {step === 2 ? (
-        <View style={styles.termsCard}>
-          <TouchableOpacity
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: allConsentsOk }}
-            activeOpacity={0.77}
-            onPress={() => {
-              const next = !allConsentsOk;
-              setConsents({ service: next, privacy: next, location: next });
-              setError('');
-            }}
-            style={styles.allRow}
-          >
-            <View style={[styles.checkbox, allConsentsOk && styles.checkboxChecked]}>
-              {allConsentsOk ? <Icon name="check" size={14} tint={color.white} /> : null}
-            </View>
-            <View style={styles.rowCopy}>
-              <Copy style={styles.allLabel}>필수 약관 전체 동의</Copy>
-              <Copy style={styles.demoText}>이관 회원 첫 로그인 필수 약관에 모두 동의합니다.</Copy>
-            </View>
-          </TouchableOpacity>
-          <View style={styles.divider} />
-          {firstLoginTerms.map((item) => {
-            const checked = consents[item.id];
-            const isOpen = expandedTerm === item.id;
-            return (
-              <View key={item.id} style={styles.termItem}>
-                <View style={styles.termRow}>
-                  <TouchableOpacity
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked }}
-                    activeOpacity={0.77}
-                    onPress={() => { setConsents((prev) => ({ ...prev, [item.id]: !prev[item.id] })); setError(''); }}
-                    style={styles.termTouch}
-                  >
-                    <View style={[styles.checkbox, checked && styles.checkboxChecked]}>
-                      {checked ? <Icon name="check" size={14} tint={color.white} /> : null}
-                    </View>
-                    <Copy style={styles.termLabel}>
-                      <Copy style={styles.reqTag}>[필수] </Copy>{item.title}
-                    </Copy>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    activeOpacity={0.7}
-                    onPress={() => setExpandedTerm(isOpen ? null : item.id)}
-                    style={styles.detailToggle}
-                  >
-                    <Copy style={styles.detailToggleText}>{isOpen ? '접기' : '보기'}</Copy>
-                  </TouchableOpacity>
-                </View>
-                {isOpen ? <View style={styles.summaryBox}><Copy style={styles.demoText}>{item.summary}</Copy></View> : null}
+        apiEnabled && flowId ? (
+          consentRetry ? (
+            <Card>
+              <Chip tone="amber">기존 동의 확인 중</Chip>
+              <TextLine kind="heading">이전에 제출한 동의 결과를 확인해요</TextLine>
+              <TextLine kind="muted">
+                새 약관 목록을 다시 선택하지 않고 기존 신청의 승인 여부를 바로 확인합니다. 아래 &apos;동의 결과 다시 확인&apos; 버튼을 눌러 주세요.
+              </TextLine>
+            </Card>
+          ) : (
+            <PolicyConsentList
+              key={`${flowId}:${consentReloadKey}`}
+              flowType="FIRST_LOGIN"
+              flowId={flowId}
+              onSubmissionChange={setPolicyConsent}
+            />
+          )
+        ) : (
+          <View style={styles.termsCard}>
+            <TouchableOpacity
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: allConsentsOk }}
+              activeOpacity={0.77}
+              onPress={() => {
+                const next = !allConsentsOk;
+                setConsents({ service: next, privacy: next, location: next });
+                setError('');
+              }}
+              style={styles.allRow}
+            >
+              <View style={[styles.checkbox, allConsentsOk && styles.checkboxChecked]}>
+                {allConsentsOk ? <Icon name="check" size={14} tint={color.white} /> : null}
               </View>
-            );
-          })}
-        </View>
+              <View style={styles.rowCopy}>
+                <Copy style={styles.allLabel}>필수 약관 전체 동의</Copy>
+                <Copy style={styles.demoText}>이관 회원 첫 로그인 필수 약관에 모두 동의합니다.</Copy>
+              </View>
+            </TouchableOpacity>
+            <View style={styles.divider} />
+            {firstLoginTerms.map((item) => {
+              const checked = consents[item.id];
+              const isOpen = expandedTerm === item.id;
+              return (
+                <View key={item.id} style={styles.termItem}>
+                  <View style={styles.termRow}>
+                    <TouchableOpacity
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked }}
+                      activeOpacity={0.77}
+                      onPress={() => { setConsents((prev) => ({ ...prev, [item.id]: !prev[item.id] })); setError(''); }}
+                      style={styles.termTouch}
+                    >
+                      <View style={[styles.checkbox, checked && styles.checkboxChecked]}>
+                        {checked ? <Icon name="check" size={14} tint={color.white} /> : null}
+                      </View>
+                      <Copy style={styles.termLabel}>
+                        <Copy style={styles.reqTag}>[필수] </Copy>{item.title}
+                      </Copy>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      activeOpacity={0.7}
+                      onPress={() => setExpandedTerm(isOpen ? null : item.id)}
+                      style={styles.detailToggle}
+                    >
+                      <Copy style={styles.detailToggleText}>{isOpen ? '접기' : '보기'}</Copy>
+                    </TouchableOpacity>
+                  </View>
+                  {isOpen ? <View style={styles.summaryBox}><Copy style={styles.demoText}>{item.summary}</Copy></View> : null}
+                </View>
+              );
+            })}
+          </View>
+        )
       ) : null}
 
       {step === 3 ? (
         <View style={styles.section}>
           <Field
             label="사용할 아이디"
-            placeholder="영문 소문자·숫자 4~20자"
+            placeholder={apiEnabled ? '영문 소문자 시작 · 영소문자/숫자 5~20자' : '영문 소문자·숫자 4~20자'}
             autoCapitalize="none"
             autoCorrect={false}
             value={loginId}
@@ -436,7 +741,7 @@ export function FirstLoginMigration() {
             <View style={styles.pwWrap}>
               <TextInput
                 accessibilityLabel="새 비밀번호"
-                placeholder="영문·숫자 포함 8자 이상"
+                placeholder={apiEnabled ? '영문 대·소문자·숫자·특수문자 포함 8~64자' : '영문·숫자 포함 8자 이상'}
                 placeholderTextColor="#62756C"
                 secureTextEntry={!showPw}
                 autoCapitalize="none"
@@ -450,11 +755,22 @@ export function FirstLoginMigration() {
               </TouchableOpacity>
             </View>
           </View>
-          <View style={styles.rulesRow}>
-            <RuleChip label="8자 이상" ok={hasMinLen} />
-            <RuleChip label="영문 포함" ok={hasLetter} />
-            <RuleChip label="숫자 포함" ok={hasNumber} />
-          </View>
+          {apiEnabled ? (
+            <View style={styles.rulesRow}>
+              <RuleChip label="8~64자" ok={pwRules.hasLength} />
+              <RuleChip label="대문자" ok={pwRules.hasUpper} />
+              <RuleChip label="소문자" ok={pwRules.hasLower} />
+              <RuleChip label="숫자" ok={pwRules.hasNumber} />
+              <RuleChip label="특수문자" ok={pwRules.hasSpecial} />
+              <RuleChip label="공백·한글 제외" ok={pwRules.noWhitespaceOrKorean} />
+            </View>
+          ) : (
+            <View style={styles.rulesRow}>
+              <RuleChip label="8자 이상" ok={hasMinLen} />
+              <RuleChip label="영문 포함" ok={hasLetter} />
+              <RuleChip label="숫자 포함" ok={hasNumber} />
+            </View>
+          )}
           <Field
             label="새 비밀번호 확인"
             placeholder="비밀번호 한 번 더 입력"
