@@ -524,6 +524,10 @@ export function AuthLogin({ onComplete, onSignUp, standalone = false }: { onComp
 
   function startSocialLogin(provider: SocialProvider) {
     setError('');
+    if (apiEnabled) {
+      setError('카카오·네이버 소셜 로그인(API-ACC-05·06)은 다음 단계에서 연동돼요. 아이디·비밀번호로 로그인해 주세요.');
+      return;
+    }
     setSocialBusy(provider);
     if (socialTimer.current) clearTimeout(socialTimer.current);
     socialTimer.current = setTimeout(() => {
@@ -800,6 +804,7 @@ const signUpSteps = [
 
 export function SignUp({ onComplete }: { onComplete?: () => void }) {
   const { state, change } = useCitizen();
+  const apiEnabled = isApiConfigured();
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
 
   // Step 1: Phone availability + SMS 6-digit verification (F-ACC-01)
@@ -898,6 +903,17 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
     ));
     setCreatedProfile(profile);
     setStep(4);
+  }
+
+  if (apiEnabled) {
+    return (
+      <Page
+        title="회원가입 준비 중"
+        subtitle="실서버 회원가입(API-ACC-01~04)은 2단계에서 연동돼요. 이미 가입된 아이디·비밀번호로 로그인해 주세요."
+      >
+        <Button title="로그인으로 돌아가기" secondary onPress={() => router.back()} />
+      </Page>
+    );
   }
 
   if (step === 4 && createdProfile) {
