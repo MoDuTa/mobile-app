@@ -7,11 +7,20 @@ import { Button, Chip, color, Copy, Field, Icon, TextLine } from '@/features/cit
 import type { PhoneChallengeResponse, PhoneVerificationStatus } from './types';
 import { isDomesticPhoneValid } from './validation';
 
-function secondsUntil(iso?: string | null): number {
-  if (!iso) return 0;
+const DEFAULT_EXPIRY_SECONDS = 300;
+const DEFAULT_COOLDOWN_SECONDS = 60;
+
+/**
+ * Computes remaining seconds from server ISO timestamp, falling back to a
+ * receipt-relative duration if the device clock is skewed ahead of the server.
+ */
+function initialRemainingSeconds(iso: string | undefined | null, fallbackSeconds: number): number {
+  if (!iso) return fallbackSeconds;
   const target = Date.parse(iso);
-  if (Number.isNaN(target)) return 0;
-  return Math.max(0, Math.ceil((target - Date.now()) / 1000));
+  if (Number.isNaN(target)) return fallbackSeconds;
+  const diff = Math.ceil((target - Date.now()) / 1000);
+  if (diff <= 0) return fallbackSeconds;
+  return diff;
 }
 
 function formatTimer(seconds: number): string {
@@ -52,6 +61,9 @@ type Props = {
   onChallengeChange?: (challenge: PhoneChallengeResponse | null) => void;
   onError: (message: string) => void;
   autoCheckOnResume?: boolean;
+  /** Show remaining validity countdown even after SMS verification (e.g. Find ID / Reset PW 5-min window). */
+  showVerifiedTimer?: boolean;
+  onResetVerification?: () => void;
   label?: string;
 };
 
@@ -64,34 +76,37 @@ export function MoSmsVerificationBlock({
   onChallengeChange,
   onError,
   autoCheckOnResume = true,
+  showVerifiedTimer = false,
+  onResetVerification,
   label = '휴대폰 번호',
 }: Props) {
   const [challenge, setChallenge] = useState<PhoneChallengeResponse | null>(null);
   const [starting, setStarting] = useState(false);
   const [checking, setChecking] = useState(false);
   const [statusNote, setStatusNote] = useState('');
+  const [expiresAtMs, setExpiresAtMs] = useState<number | null>(null);
+  const [cooldownUntilMs, setCooldownUntilMs] = useState<number | null>(null);
   const [expiresLeft, setExpiresLeft] = useState(0);
   const [cooldownLeft, setCooldownLeft] = useState(0);
   const checkingRef = useRef(false);
   const appStateRef = useRef(AppState.currentState);
 
   useEffect(() => {
-    if (!challenge || verified) return;
-    const sync = () => {
-      setExpiresLeft(secondsUntil(challenge.expiresAt));
-      setCooldownLeft((prev) => Math.max(prev > 0 ? prev - 1 : 0, secondsUntil(challenge.resendAvailableAt)));
-    };
-    const timer = setInterval(sync, 1000);
-    return () => clearInterval(timer);
-  }, [challenge, verified]);
+    const needsExpiry = Boolean(expiresAtMs) && (!verified || showVerifiedTimer);
+    const needsCooldown = Boolean(cooldownUntilMs) && !verified;
+    if (!needsExpiry && !needsCooldown) return;
 
-  useEffect(() => {
-    if (challenge || cooldownLeft <= 0) return;
     const timer = setInterval(() => {
-      setCooldownLeft((prev) => (prev > 0 ? prev - 1 : 0));
+      const now = Date.now();
+      if (expiresAtMs) {
+        setExpiresLeft(Math.max(0, Math.ceil((expiresAtMs - now) / 1000)));
+      }
+      if (cooldownUntilMs) {
+        setCooldownLeft(Math.max(0, Math.ceil((cooldownUntilMs - now) / 1000)));
+      }
     }, 1000);
     return () => clearInterval(timer);
-  }, [challenge, cooldownLeft]);
+  }, [expiresAtMs, cooldownUntilMs, verified, showVerifiedTimer]);
 
   const runCheck = useCallback(async (activeChallenge: PhoneChallengeResponse) => {
     if (!onCheckChallenge || checkingRef.current || verified) return;
@@ -105,12 +120,16 @@ export function MoSmsVerificationBlock({
         setStatusNote('아직 문자가 도착하지 않았어요. 문자를 보낸 뒤 잠시 후 다시 확인해 주세요.');
       } else if (status === 'CODE_UNUSABLE') {
         setChallenge(null);
+        setExpiresAtMs(null);
+        setExpiresLeft(0);
         onChallengeChange?.(null);
         onError('인증 요청이 만료되었거나 사용할 수 없어요. 문자 확인을 다시 시작해 주세요.');
       }
     } catch (err) {
       if (isApiError(err) && err.code === 'ACC_CODE_NOT_VERIFIED') {
         setChallenge(null);
+        setExpiresAtMs(null);
+        setExpiresLeft(0);
         onChallengeChange?.(null);
       }
       onError(getUserErrorMessage(err, '문자 확인에 실패했어요. 잠시 후 다시 시도해 주세요.'));
@@ -144,12 +163,19 @@ export function MoSmsVerificationBlock({
     setStarting(true);
     try {
       const next = await onStartChallenge(formatted);
+      const now = Date.now();
+      const expSec = initialRemainingSeconds(next.expiresAt, DEFAULT_EXPIRY_SECONDS);
+      const cdSec = initialRemainingSeconds(next.resendAvailableAt, DEFAULT_COOLDOWN_SECONDS);
       setChallenge(next);
       onChallengeChange?.(next);
-      setExpiresLeft(secondsUntil(next.expiresAt));
-      setCooldownLeft(secondsUntil(next.resendAvailableAt));
+      setExpiresAtMs(now + expSec * 1000);
+      setCooldownUntilMs(now + cdSec * 1000);
+      setExpiresLeft(expSec);
+      setCooldownLeft(cdSec);
     } catch (err) {
       if (isApiError(err) && err.status === 429 && err.retryAfterSeconds) {
+        const now = Date.now();
+        setCooldownUntilMs(now + err.retryAfterSeconds * 1000);
         setCooldownLeft(err.retryAfterSeconds);
       }
       onError(getUserErrorMessage(err, '문자 확인을 시작하지 못했어요.'));
@@ -181,7 +207,10 @@ export function MoSmsVerificationBlock({
             onChallengeChange?.(null);
           }
           setStatusNote('');
+          setExpiresAtMs(null);
+          setCooldownUntilMs(null);
           setExpiresLeft(0);
+          setCooldownLeft(0);
           onError('');
         }}
       />
@@ -204,9 +233,33 @@ export function MoSmsVerificationBlock({
           onPress={() => { void handleStart(); }}
         />
       ) : (
-        <View style={styles.verifiedBanner}>
-          <Icon name="check" size={18} tint={color.accent} />
-          <Copy style={styles.verifiedText}>휴대폰 본인 확인이 완료됐어요.</Copy>
+        <View style={styles.verifiedWrap}>
+          <View style={styles.verifiedBanner}>
+            <Icon name="check" size={18} tint={color.accent} />
+            <Copy style={styles.verifiedText}>휴대폰 본인 확인이 완료됐어요.</Copy>
+            {showVerifiedTimer && expiresAtMs ? (
+              <Copy style={[styles.timerText, expiresLeft <= 30 && styles.timerWarn]}>
+                {expiresLeft > 0 ? formatTimer(expiresLeft) : '만료됨'}
+              </Copy>
+            ) : null}
+          </View>
+          {showVerifiedTimer && expiresAtMs && expiresLeft <= 0 ? (
+            <View style={styles.expiredRow}>
+              <TextLine kind="danger">인증 유효 시간(5분)이 지났어요. 다시 인증한 뒤 제출해 주세요.</TextLine>
+              {onResetVerification ? (
+                <Button
+                  title="문자 인증 다시 하기"
+                  secondary
+                  onPress={() => {
+                    setChallenge(null);
+                    setExpiresAtMs(null);
+                    setExpiresLeft(0);
+                    onResetVerification();
+                  }}
+                />
+              ) : null}
+            </View>
+          ) : null}
         </View>
       )}
 
@@ -230,13 +283,12 @@ export function MoSmsVerificationBlock({
           <Button
             title="문자 앱 열어 보내기"
             secondary
-            disabled={expiresLeft <= 0}
             onPress={() => { void handleOpenSms(); }}
           />
           {onCheckChallenge ? (
             <Button
               title={checking ? '확인 중...' : '문자 보냈어요 · 확인하기'}
-              disabled={checking || expiresLeft <= 0}
+              disabled={checking}
               onPress={() => { void runCheck(challenge); }}
             />
           ) : null}
@@ -249,15 +301,18 @@ export function MoSmsVerificationBlock({
 
 const styles = StyleSheet.create({
   section: { gap: 12 },
+  verifiedWrap: { gap: 8 },
   verifiedBanner: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 8,
     padding: 12,
     borderRadius: 12,
     backgroundColor: color.soft,
   },
-  verifiedText: { ...type.label, color: color.accent },
+  verifiedText: { ...type.label, color: color.accent, flex: 1 },
+  expiredRow: { gap: 8 },
   guideCard: {
     padding: 14,
     gap: 10,
