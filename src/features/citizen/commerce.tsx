@@ -1,6 +1,37 @@
 import { Link, router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, TouchableOpacity, View } from 'react-native';
+import {
+  getMyPaymentStatus,
+  getTenantPassGuide,
+  isBillingApiConfigured,
+  listMyArrears,
+  listMyPasses,
+} from '@/features/billing/api';
+import { getBillingPaymentErrorMessage } from '@/features/billing/errors';
+import {
+  ARREARS_REASON_LABELS,
+  ARREARS_STATUS_LABELS,
+  BILLING_BLOCK_REASON_LABELS,
+  decodeRemotePaymentRouteId,
+  formatDecimalWon,
+  formatPaymentDateTime,
+  PASS_DISPLAY_REASON_LABELS,
+  PASS_DISPLAY_STATUS_LABELS,
+  PASS_REFUND_BLOCK_REASON_LABELS,
+  PASS_REFUND_RULE_LABELS,
+  PAYMENT_STATUS_LABELS,
+} from '@/features/billing/mappers';
+import type {
+  ArrearsItem,
+  ArrearsQueryStatus,
+  ArrearsSummary,
+  MyPassItem,
+  MyPaymentStatusDetail,
+  PassScope,
+  TenantPassGuide,
+} from '@/features/billing/types';
+import { getTenantDisplayName, tenantCodeForSlug } from '@/features/report/tenants';
 import { cityServiceFor, cityServices, productFor, products, productUsage } from './city-passes';
 import { bikeTenant } from './data';
 import { beginPayment, openCardRegistration, PaymentCardPicker } from './pay';
@@ -56,7 +87,39 @@ export function PassesHome() {
 }
 
 export function Catalog({ id, bike }: { id?: string; bike?: string }) {
+  const { state } = useCitizen();
   const service = cityServiceFor(id);
+  const tenantCode = service ? tenantCodeForSlug(service.id) : undefined;
+  const shouldLoadGuide = Boolean(
+    tenantCode &&
+      isBillingApiConfigured() &&
+      state.authMode === 'api' &&
+      state.member &&
+      state.sessionType !== 'PROCESSING_RESTRICTED',
+  );
+  const [guide, setGuide] = useState<TenantPassGuide | null>(null);
+  const [guideError, setGuideError] = useState<{ tenantCode: string; message: string } | null>(null);
+
+  useEffect(() => {
+    if (!shouldLoadGuide || !tenantCode) return;
+    let active = true;
+    getTenantPassGuide(tenantCode)
+      .then((res) => {
+        // API-BIL-04: 선택이 바뀌면 이전 지자체의 늦은 응답은 버린다.
+        if (!active || res.tenantId !== tenantCode) return;
+        setGuide(res);
+        setGuideError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setGuide(null);
+        setGuideError({ tenantCode, message: getBillingPaymentErrorMessage(err) });
+      });
+    return () => {
+      active = false;
+    };
+  }, [shouldLoadGuide, tenantCode]);
+
   if (!service) {
     return (
       <Page title="서비스를 찾을 수 없어요">
@@ -81,6 +144,50 @@ export function Catalog({ id, bike }: { id?: string; bike?: string }) {
           <Copy style={styles.heroCopy}>{demo && bike ? '구매를 마치면 같은 자전거의 대여 확인으로 돌아가요.' : service.purchase}</Copy>
         </View>
       </View>
+      {shouldLoadGuide && guide && guide.tenantId === tenantCode ? (
+        <Card>
+          <View style={styles.badgeRow}>
+            <Chip tone={guide.canRide ? 'green' : 'amber'}>
+              {guide.canRide ? '대여 가능' : '대여 제한'}
+            </Chip>
+            <Chip tone={guide.canPurchase ? 'plain' : 'amber'}>
+              {guide.canPurchase ? '구매 가능' : '구매 불가'}
+            </Chip>
+          </View>
+          {guide.displayStatus ? (
+            <InfoRow
+              label="보유 이용권 상태"
+              value={PASS_DISPLAY_STATUS_LABELS[guide.displayStatus]}
+            />
+          ) : null}
+          {guide.expiresAt ? (
+            <InfoRow label="만료 시각" value={formatPaymentDateTime(guide.expiresAt)} />
+          ) : null}
+          {guide.pendingOrderId ? (
+            <TextLine kind="muted">결제 확인 중인 구매 주문이 있어요.</TextLine>
+          ) : null}
+          {guide.blockReasons.map((reason) => (
+            <TextLine key={reason} kind="muted">
+              • {BILLING_BLOCK_REASON_LABELS[reason]}
+            </TextLine>
+          ))}
+          {guide.blockReasons.includes('ARREARS') ? (
+            <Button
+              title={
+                guide.unpaidTotal
+                  ? `미납 요금 ${formatDecimalWon(guide.unpaidTotal)} 확인`
+                  : '미납 요금 확인'
+              }
+              secondary
+              onPress={() => open('arrears')}
+            />
+          ) : null}
+        </Card>
+      ) : shouldLoadGuide && guideError && guideError.tenantCode === tenantCode ? (
+        <Card>
+          <TextLine kind="muted">{guideError.message}</TextLine>
+        </Card>
+      ) : null}
       {service.source ? <Link href={service.source} style={styles.sourceLink}>운영사 공식 안내</Link> : null}
       {options.length ? <>
         <TextLine kind="muted">{canPay ? '모두타 페이로 이용권 결제를 체험할 수 있어요.' : '이용권 구매 방법은 운영사 공식 안내에서 확인할 수 있어요.'}</TextLine>
@@ -244,8 +351,93 @@ export function Checkout({ id, bike }: { id?: string; bike?: string }) {
   );
 }
 
+function RemotePaymentStatusView({ paymentId }: { paymentId: string }) {
+  const [detail, setDetail] = useState<MyPaymentStatusDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [reloadSeq, setReloadSeq] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    getMyPaymentStatus(paymentId)
+      .then((data) => {
+        if (!active) return;
+        setDetail(data);
+        setError('');
+      })
+      .catch((err) => {
+        if (!active) return;
+        setDetail(null);
+        setError(getBillingPaymentErrorMessage(err, '결제 상태를 불러오지 못했어요.'));
+      })
+      .finally(() => {
+        if (!active) return;
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [paymentId, reloadSeq]);
+
+  const handleRefresh = () => {
+    setLoading(true);
+    setError('');
+    setReloadSeq((seq) => seq + 1);
+  };
+
+  if (loading) {
+    return (
+      <Page title="결제 상태">
+        <Card>
+          <View style={styles.loadingRow}>
+            <ActivityIndicator color={color.accent} />
+            <TextLine kind="muted">결제 상태를 확인하고 있어요.</TextLine>
+          </View>
+        </Card>
+      </Page>
+    );
+  }
+
+  if (error || !detail) {
+    return (
+      <Page title="결제 상태">
+        <Empty title="결제 상태를 확인할 수 없어요" description={error || '결제 정보가 없어요.'} />
+        <Button title="다시 확인" secondary onPress={handleRefresh} />
+      </Page>
+    );
+  }
+
+  const isPendingOrApproving = detail.status === 'PENDING' || detail.status === 'APPROVING';
+
+  return (
+    <Page title={PAYMENT_STATUS_LABELS[detail.status]} subtitle="모두타 페이">
+      <Card>
+        <Chip tone={detail.status === 'SUCCEEDED' ? 'green' : isPendingOrApproving ? 'amber' : 'plain'}>
+          {PAYMENT_STATUS_LABELS[detail.status]}
+        </Chip>
+        <InfoRow label="결제 번호" value={detail.paymentId} />
+        <InfoRow label="총 결제 금액" value={formatDecimalWon(detail.amount)} />
+        <InfoRow label="카드 결제액" value={formatDecimalWon(detail.cardAmount)} />
+        <InfoRow label="사용 마일리지" value={`${detail.mileageAmount.toLocaleString('ko-KR')}P`} />
+        <InfoRow label="유효 시각" value={formatPaymentDateTime(detail.expiresAt)} />
+        {detail.closedAt ? (
+          <InfoRow label="처리 시각" value={formatPaymentDateTime(detail.closedAt)} />
+        ) : null}
+      </Card>
+      {isPendingOrApproving ? (
+        <Button title="상태 다시 확인" secondary onPress={handleRefresh} />
+      ) : null}
+      <Button title="결제 내역으로 돌아가기" secondary onPress={() => router.back()} />
+    </Page>
+  );
+}
+
 export function PaymentResult({ id, bike }: { id?: string; bike?: string }) {
   const { state, change } = useCitizen();
+  const remotePaymentId = decodeRemotePaymentRouteId(id);
+  if (remotePaymentId) {
+    return <RemotePaymentStatusView key={remotePaymentId} paymentId={remotePaymentId} />;
+  }
   const payment = state.payments.find((item) => item.id === id);
   if (!payment) return <Page title="결제 정보를 찾을 수 없어요" />;
   const fulfilled = payment.fulfilled || !payment.fulfillAt;
@@ -293,11 +485,230 @@ const ownedPassStatuses: Record<OwnedPassStatus, { title: string; empty: string 
 };
 const ownedPassFilters = Object.keys(ownedPassStatuses) as OwnedPassStatus[];
 
+const REMOTE_PASS_SCOPE_OPTIONS: readonly { id: PassScope; label: string }[] = [
+  { id: 'HOLDING', label: '보유 중' },
+  { id: 'PAST', label: '지난 이용권' },
+  { id: 'ALL', label: '전체' },
+];
+
+function RemoteOwnedPassesView({ isRestricted }: { isRestricted: boolean }) {
+  const [scope, setScope] = useState<PassScope>('HOLDING');
+  const [passes, setPasses] = useState<MyPassItem[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(!isRestricted);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState('');
+  const [reloadSeq, setReloadSeq] = useState(0);
+  const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (isRestricted) return;
+    let active = true;
+    const seq = ++requestSeqRef.current;
+
+    listMyPasses({ scope, size: 20 })
+      .then((res) => {
+        if (!active || requestSeqRef.current !== seq) return;
+        setPasses(res.data);
+        setNextCursor(res.page.nextCursor);
+        setError('');
+      })
+      .catch((err) => {
+        if (!active || requestSeqRef.current !== seq) return;
+        setPasses([]);
+        setNextCursor(null);
+        setError(getBillingPaymentErrorMessage(err, '이용권 목록을 불러오지 못했어요.'));
+      })
+      .finally(() => {
+        if (!active || requestSeqRef.current !== seq) return;
+        setLoadingMore(false);
+        setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isRestricted, scope, reloadSeq]);
+
+  if (isRestricted) {
+    return (
+      <Page title="내 이용권">
+        <Empty
+          title="이용권 목록을 조회할 수 없어요"
+          description="탈퇴 처리 중에는 진행 중인 반납과 미납 요금 납부만 이용할 수 있어요."
+        />
+      </Page>
+    );
+  }
+
+  const handleSelectScope = (nextScope: PassScope) => {
+    if (nextScope === scope) return;
+    setLoadingMore(false);
+    setLoading(true);
+    setError('');
+    setScope(nextScope);
+  };
+
+  const handleReload = () => {
+    setLoadingMore(false);
+    setLoading(true);
+    setError('');
+    setReloadSeq((seq) => seq + 1);
+  };
+
+  const handleLoadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    const seq = requestSeqRef.current;
+    setLoadingMore(true);
+    try {
+      const res = await listMyPasses({ scope, cursor: nextCursor, size: 20 });
+      if (requestSeqRef.current !== seq) return;
+      setPasses((prev) => {
+        const seen = new Set(prev.map((item) => item.passId ?? item.successionId ?? `${item.tenantId}:${item.productName}:${item.expiresAt}`));
+        const appended = res.data.filter((item) => {
+          const k = item.passId ?? item.successionId ?? `${item.tenantId}:${item.productName}:${item.expiresAt}`;
+          return !seen.has(k);
+        });
+        return [...prev, ...appended];
+      });
+      setNextCursor(res.page.nextCursor);
+    } catch (err) {
+      if (requestSeqRef.current !== seq) return;
+      setError(getBillingPaymentErrorMessage(err));
+    } finally {
+      if (requestSeqRef.current === seq) {
+        setLoadingMore(false);
+      }
+    }
+  };
+
+  return (
+    <Page title="내 이용권">
+      <View style={styles.filters}>
+        {REMOTE_PASS_SCOPE_OPTIONS.map((opt) => (
+          <TouchableOpacity
+            key={opt.id}
+            accessibilityRole="button"
+            accessibilityState={{ selected: scope === opt.id }}
+            activeOpacity={0.75}
+            style={[styles.filter, styles.ownedFilter, scope === opt.id && styles.filterActive]}
+            onPress={() => handleSelectScope(opt.id)}
+          >
+            <Copy style={[styles.filterText, scope === opt.id && styles.filterTextActive]}>
+              {opt.label}
+            </Copy>
+          </TouchableOpacity>
+        ))}
+        <TouchableOpacity
+          accessibilityRole="button"
+          activeOpacity={0.75}
+          style={[styles.filter, styles.ownedFilter]}
+          onPress={handleReload}
+        >
+          <Copy style={styles.filterText}>새로고침</Copy>
+        </TouchableOpacity>
+      </View>
+
+      {loading ? (
+        <Card>
+          <View style={styles.loadingRow}>
+            <ActivityIndicator color={color.accent} />
+            <TextLine kind="muted">이용권 목록을 불러오고 있어요.</TextLine>
+          </View>
+        </Card>
+      ) : error ? (
+        <>
+          <Empty title="이용권을 불러오지 못했어요" description={error} />
+          <Button title="다시 불러오기" secondary onPress={handleReload} />
+        </>
+      ) : passes.length > 0 ? (
+        <View style={styles.list}>
+          {passes.map((item) => {
+            const itemKey = item.passId ?? item.successionId ?? `${item.tenantId}:${item.productName}:${item.expiresAt}`;
+            const statusTone =
+              item.displayStatus === 'VALID' || item.displayStatus === 'UNUSED'
+                ? 'green'
+                : item.displayStatus === 'UNAVAILABLE' || item.displayStatus === 'REFUNDING'
+                  ? 'amber'
+                  : 'plain';
+            return (
+              <Card key={itemKey}>
+                <View style={styles.badgeRow}>
+                  <Chip tone={statusTone}>{PASS_DISPLAY_STATUS_LABELS[item.displayStatus]}</Chip>
+                  {item.issueType === 'SUCCESSION' ? <Chip>승계</Chip> : null}
+                </View>
+                <TextLine kind="heading">{item.productName}</TextLine>
+                <InfoRow
+                  label="관할 지자체"
+                  value={item.tenantName ?? getTenantDisplayName(item.tenantId)}
+                />
+                <InfoRow
+                  label="이용 조건"
+                  value={`1회 ${item.rideMinutes}분 · 유효 ${item.validDays}일`}
+                />
+                <InfoRow
+                  label="가격"
+                  value={item.price === 0 ? '무료 / 승계' : formatDecimalWon(item.price)}
+                />
+                {item.startedAt ? (
+                  <InfoRow label="사용 시작" value={formatPaymentDateTime(item.startedAt)} />
+                ) : item.entryType === 'PASS' ? (
+                  <InfoRow label="사용 시작" value="첫 대여 시 시작" />
+                ) : null}
+                {item.expiresAt ? (
+                  <InfoRow label="만료 시각" value={formatPaymentDateTime(item.expiresAt)} />
+                ) : null}
+                {item.displayReasons.map((reason) => (
+                  <TextLine key={reason} kind="danger">
+                    {PASS_DISPLAY_REASON_LABELS[reason]}
+                  </TextLine>
+                ))}
+                {item.isRefundable && item.expectedRefundAmount !== null ? (
+                  <InfoRow
+                    label="예상 환불액"
+                    value={`${formatDecimalWon(item.expectedRefundAmount)}${item.refundRule ? ` (${PASS_REFUND_RULE_LABELS[item.refundRule]})` : ''}`}
+                  />
+                ) : item.refundBlockReason ? (
+                  <TextLine kind="muted">
+                    {PASS_REFUND_BLOCK_REASON_LABELS[item.refundBlockReason]}
+                  </TextLine>
+                ) : null}
+                {item.lastRefund ? (
+                  <TextLine kind="muted">
+                    최근 환불 시도: {formatDecimalWon(item.lastRefund.amount)} ({item.lastRefund.status})
+                  </TextLine>
+                ) : null}
+              </Card>
+            );
+          })}
+          {nextCursor ? (
+            <Button title="더 보기" secondary busy={loadingMore} onPress={handleLoadMore} />
+          ) : null}
+        </View>
+      ) : (
+        <Empty
+          title="해당하는 이용권이 없어요"
+          description="도시별 서비스에서 이용권을 구매하면 이곳에 표시돼요."
+        />
+      )}
+      <Button title="이용권 둘러보기" secondary onPress={() => router.dismissTo('/passes')} />
+    </Page>
+  );
+}
+
 export function OwnedPasses() {
   const { state, change } = useCitizen();
   const [filter, setFilter] = useState<OwnedPassStatus>('available');
   const [confirm, setConfirm] = useState<string | null>(null);
   const now = useClock();
+  const isRemoteMode = isBillingApiConfigured() && state.authMode === 'api' && state.member;
+
+  if (isRemoteMode) {
+    return (
+      <RemoteOwnedPassesView isRestricted={state.sessionType === 'PROCESSING_RESTRICTED'} />
+    );
+  }
+
   const passes = state.passes.filter((pass) => ownedPassStatus(pass, now) === filter);
   const { title, empty } = ownedPassStatuses[filter];
   const paidOrders = new Map(state.payments.filter((payment) => payment.status === 'paid').map((payment) => [payment.id, payment]));
@@ -354,8 +765,195 @@ export function OwnedPasses() {
   );
 }
 
+function RemoteArrearsView() {
+  const [statusFilter, setStatusFilter] = useState<ArrearsQueryStatus>('UNPAID');
+  const [summary, setSummary] = useState<ArrearsSummary | null>(null);
+  const [items, setItems] = useState<ArrearsItem[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState('');
+  const [reloadSeq, setReloadSeq] = useState(0);
+  const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+    const seq = ++requestSeqRef.current;
+
+    listMyArrears({ status: statusFilter, size: 20 })
+      .then((res) => {
+        if (!active || requestSeqRef.current !== seq) return;
+        setSummary(res.data.summary);
+        setItems(res.data.items);
+        setNextCursor(res.page.nextCursor);
+        setError('');
+      })
+      .catch((err) => {
+        if (!active || requestSeqRef.current !== seq) return;
+        setSummary(null);
+        setItems([]);
+        setNextCursor(null);
+        setError(getBillingPaymentErrorMessage(err, '미납 내역을 불러오지 못했어요.'));
+      })
+      .finally(() => {
+        if (!active || requestSeqRef.current !== seq) return;
+        setLoadingMore(false);
+        setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [statusFilter, reloadSeq]);
+
+  const handleSelectStatus = (nextStatus: ArrearsQueryStatus) => {
+    if (nextStatus === statusFilter) return;
+    setLoadingMore(false);
+    setLoading(true);
+    setError('');
+    setStatusFilter(nextStatus);
+  };
+
+  const handleReload = () => {
+    setLoadingMore(false);
+    setLoading(true);
+    setError('');
+    setReloadSeq((seq) => seq + 1);
+  };
+
+  const handleLoadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    const seq = requestSeqRef.current;
+    setLoadingMore(true);
+    try {
+      const res = await listMyArrears({ status: statusFilter, cursor: nextCursor, size: 20 });
+      if (requestSeqRef.current !== seq) return;
+      setSummary(res.data.summary);
+      setItems((prev) => {
+        const seen = new Set(prev.map((item) => item.arrearsId));
+        return [...prev, ...res.data.items.filter((item) => !seen.has(item.arrearsId))];
+      });
+      setNextCursor(res.page.nextCursor);
+    } catch (err) {
+      if (requestSeqRef.current !== seq) return;
+      setError(getBillingPaymentErrorMessage(err));
+    } finally {
+      if (requestSeqRef.current === seq) {
+        setLoadingMore(false);
+      }
+    }
+  };
+
+  return (
+    <Page title="미납 요금">
+      <View style={styles.filters}>
+        {(
+          [
+            { id: 'UNPAID', label: '미납' },
+            { id: 'ALL', label: '전체' },
+          ] as const
+        ).map((opt) => (
+          <TouchableOpacity
+            key={opt.id}
+            accessibilityRole="button"
+            accessibilityState={{ selected: statusFilter === opt.id }}
+            activeOpacity={0.75}
+            style={[styles.filter, styles.ownedFilter, statusFilter === opt.id && styles.filterActive]}
+            onPress={() => handleSelectStatus(opt.id)}
+          >
+            <Copy style={[styles.filterText, statusFilter === opt.id && styles.filterTextActive]}>
+              {opt.label}
+            </Copy>
+          </TouchableOpacity>
+        ))}
+        <TouchableOpacity
+          accessibilityRole="button"
+          activeOpacity={0.75}
+          style={[styles.filter, styles.ownedFilter]}
+          onPress={handleReload}
+        >
+          <Copy style={styles.filterText}>새로고침</Copy>
+        </TouchableOpacity>
+      </View>
+
+      {loading ? (
+        <Card>
+          <View style={styles.loadingRow}>
+            <ActivityIndicator color={color.accent} />
+            <TextLine kind="muted">미납 내역을 불러오고 있어요.</TextLine>
+          </View>
+        </Card>
+      ) : error ? (
+        <>
+          <Empty title="미납 내역을 불러오지 못했어요" description={error} />
+          <Button title="다시 불러오기" secondary onPress={handleReload} />
+        </>
+      ) : (
+        <>
+          {summary && summary.unpaidCount > 0 ? (
+            <Card>
+              <View style={styles.badgeRow}>
+                <Chip tone="amber">미납 {summary.unpaidCount}건</Chip>
+                {summary.isRentalRestricted ? <Chip tone="red">대여 제한 중</Chip> : null}
+              </View>
+              <TextLine kind="amount">{formatDecimalWon(summary.unpaidTotal)}</TextLine>
+              <TextLine kind="muted">
+                모든 미납 요금을 납부하면 이용권 구매와 새 대여를 할 수 있어요.
+              </TextLine>
+              {summary.byTenant.map((t) => (
+                <InfoRow
+                  key={t.tenantId}
+                  label={t.tenantName ?? getTenantDisplayName(t.tenantId)}
+                  value={`${formatDecimalWon(t.unpaidTotal)} (${t.unpaidCount}건)`}
+                />
+              ))}
+            </Card>
+          ) : (
+            <Empty
+              title="미납 요금이 없어요"
+              description="자동 결제에 실패한 초과 요금이 여기에 표시돼요."
+            />
+          )}
+
+          {items.map((item) => (
+            <Card key={item.arrearsId}>
+              <View style={styles.badgeRow}>
+                <Chip tone={item.status === 'UNPAID' ? 'amber' : 'plain'}>
+                  {ARREARS_STATUS_LABELS[item.status]}
+                </Chip>
+                {item.activeArrearsPaymentId ? <Chip tone="amber">결제 확인 중</Chip> : null}
+              </View>
+              <TextLine kind="heading">{ARREARS_REASON_LABELS[item.reason]}</TextLine>
+              <InfoRow label="관할 지자체" value={getTenantDisplayName(item.tenantId)} />
+              <InfoRow label="확정 금액" value={formatDecimalWon(item.amount)} />
+              <InfoRow label="발생 시각" value={formatPaymentDateTime(item.occurredAt)} />
+              {item.paidAmount !== null ? (
+                <InfoRow label="최초 납부액" value={formatDecimalWon(item.paidAmount)} />
+              ) : null}
+              {item.refundRequestedTotal > 0 || item.refundedTotal > 0 ? (
+                <InfoRow
+                  label="차액 환불"
+                  value={`예정 ${formatDecimalWon(item.refundRequestedTotal)} / 완료 ${formatDecimalWon(item.refundedTotal)}`}
+                />
+              ) : null}
+            </Card>
+          ))}
+          {nextCursor ? (
+            <Button title="더 보기" secondary busy={loadingMore} onPress={handleLoadMore} />
+          ) : null}
+        </>
+      )}
+    </Page>
+  );
+}
+
 export function Arrears({ bike }: { bike?: string }) {
   const session = useCitizen();
+  const isRemoteMode =
+    isBillingApiConfigured() && session.state.authMode === 'api' && session.state.member;
+  if (isRemoteMode) {
+    return <RemoteArrearsView />;
+  }
   const total = arrearsTotal(session.state);
   const tenants = [...new Set(session.state.debts.map((debt) => debt.tenant))];
   return (
@@ -407,4 +1005,6 @@ const styles = StyleSheet.create({
   heroTitle: { ...type.heading, color: 'white' },
   heroCopy: { ...type.caption, color: '#E1F1E8' },
   resultIcon: { width: 52, height: 52, borderRadius: 17, backgroundColor: color.soft, alignItems: 'center', justifyContent: 'center' },
+  loadingRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
 });
