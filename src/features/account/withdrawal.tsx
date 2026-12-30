@@ -476,9 +476,7 @@ export function WithdrawalResultScreen() {
           if (belongsToCurrentSession) {
             await clearAuthSession();
             change((value) =>
-              value.member
-                ? signOutMember(value, '회원 탈퇴가 완료됐어요. 이용해 주셔서 감사합니다.')
-                : value,
+              signOutMember(value, '회원 탈퇴가 완료됐어요. 이용해 주셔서 감사합니다.'),
             );
           }
         } else if (res.status === 'PENDING') {
