@@ -1,9 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type Context as ReactContext, type ReactNode } from 'react';
+import { AppState } from 'react-native';
 import { getMyAccount } from '@/features/account/api';
 import { performCitizenApiLogout, type CitizenApiLogoutOutcome } from '@/features/account/session-adapter';
 import type { MyAccountResponse } from '@/features/account/types';
+import { clearCachedActiveSlot, fetchCurrentRentalState } from '@/features/rental/api';
+import type { CurrentRentalState } from '@/features/rental/types';
 import { isApiConfigured } from '@/lib/api/config';
 import { isApiError } from '@/lib/api/errors';
 import { getAuthGeneration, getMemoryAuthSession, loadAuthSession, subscribeAuthSession, type SessionType } from '@/lib/api/token-store';
@@ -132,8 +135,10 @@ const key = 'moduta-citizen-demo-v1';
 export type Session = {
   state: Demo;
   ready: boolean;
+  remoteRental: CurrentRentalState | null;
   change: (action: (value: Demo) => Demo) => void;
   refreshMyAccount: () => Promise<boolean>;
+  refreshRemoteRental: () => Promise<CurrentRentalState | null>;
   signOutApi: () => Promise<CitizenApiLogoutOutcome>;
 };
 const citizenContextHost = globalThis as typeof globalThis & { __modutaCitizenContext?: ReactContext<Session | null> };
@@ -460,6 +465,7 @@ const restoreRetryDelays = [1500, 3000, 5000];
 export function CitizenProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<Demo>(initial);
   const [ready, setReady] = useState(false);
+  const [remoteRental, setRemoteRental] = useState<CurrentRentalState | null>(null);
   const [storageStatus, setStorageStatus] = useState<StorageStatus>('loading');
   const hasUserMutated = useRef(false);
 
@@ -540,9 +546,22 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const refreshRemoteRental = useCallback(async (): Promise<CurrentRentalState | null> => {
+    if (!isApiConfigured()) {
+      return null;
+    }
+    const requestGen = getAuthGeneration();
+    const next = await fetchCurrentRentalState();
+    if (getAuthGeneration() !== requestGen) return null;
+    setRemoteRental(next);
+    return next;
+  }, []);
+
   const signOutApi = useCallback(async (): Promise<CitizenApiLogoutOutcome> => {
     const outcome = await performCitizenApiLogout();
     hasUserMutated.current = true;
+    setRemoteRental(null);
+    void clearCachedActiveSlot();
     setState((prev) => signOutMember(prev, outcome.notice));
     return outcome;
   }, []);
@@ -550,6 +569,8 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     return subscribeAuthSession((session) => {
       if (session === null) {
+        setRemoteRental(null);
+        void clearCachedActiveSlot();
         setState((prev) =>
           prev.authMode === 'api' && prev.member
             ? signOutMember(prev, '로그인이 만료됐거나 다른 기기에서 로그인했어요. 다시 로그인해 주세요.')
@@ -560,6 +581,29 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
       setState((prev) => (prev.authMode === 'api' ? { ...prev, sessionType: session.sessionType } : prev));
     });
   }, []);
+
+  const isApiAuthenticated = ready && isApiConfigured() && state.authMode === 'api' && state.member;
+  useEffect(() => {
+    if (!isApiAuthenticated) return;
+    let active = true;
+    const syncRemoteRental = () => {
+      const requestGen = getAuthGeneration();
+      void fetchCurrentRentalState().then((next) => {
+        if (!active || getAuthGeneration() !== requestGen) return;
+        setRemoteRental(next);
+      });
+    };
+    syncRemoteRental();
+    const appStateSub = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState === 'active') {
+        syncRemoteRental();
+      }
+    });
+    return () => {
+      active = false;
+      appStateSub.remove();
+    };
+  }, [isApiAuthenticated]);
 
   useEffect(() => {
     let active = true;
@@ -732,7 +776,13 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [ready, state]);
 
-  return <Context.Provider value={{ state, ready, change, refreshMyAccount, signOutApi }}>{children}</Context.Provider>;
+  return (
+    <Context.Provider
+      value={{ state, ready, remoteRental, change, refreshMyAccount, refreshRemoteRental, signOutApi }}
+    >
+      {children}
+    </Context.Provider>
+  );
 }
 
 export function useClock(active = true) {
