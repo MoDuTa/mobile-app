@@ -28,6 +28,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     plugins: [
       ...basePlugins,
       'expo-secure-store',
+      'expo-web-browser',
       [
         '@mj-studio/react-native-naver-map',
         {

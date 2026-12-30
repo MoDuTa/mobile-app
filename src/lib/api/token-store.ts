@@ -201,3 +201,11 @@ export async function clearAuthSessionIfGeneration(expectedGeneration: number): 
   await clearAuthSession();
   return true;
 }
+
+export async function updateAuthSessionType(sessionType: SessionType): Promise<void> {
+  const gen = authGeneration;
+  const current = memorySession ?? (await loadAuthSession());
+  if (!current || current.sessionType === sessionType) return;
+  const updated: StoredAuthSession = { ...current, sessionType };
+  await replaceAuthSessionIfGeneration(gen, updated);
+}

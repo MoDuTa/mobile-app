@@ -290,3 +290,120 @@ export type PasswordResetRequest = {
 export type PasswordResetResponse = {
   result: 'RESET';
 };
+
+// =========================================================================
+// Phase 3: Social Login / Link / Unlink · Member Withdrawal & Result
+// =========================================================================
+
+export type SocialProviderCode = 'KAKAO' | 'NAVER';
+
+/** API-ACC-05 · API-ACC-22 · API-ACC-24 공통 소셜 인가 시작 응답 */
+export type SocialAuthorizationResponse = {
+  authorizationId: string;
+  authorizeUrl: string;
+  expiresAt: string;
+};
+
+/** API-ACC-06 소셜 콜백 완료(로그인) (POST /api/account/social/login-callbacks) */
+export type SocialLoginCallbackRequest = {
+  authorizationId: string;
+  code: string;
+  isAutoLogin: boolean;
+};
+
+export type SocialLoginCallbackResult = 'LOGGED_IN' | 'NOT_LINKED' | 'PHONE_REQUIRED';
+
+export type SocialLoginCallbackResponse = {
+  result: SocialLoginCallbackResult;
+  session: LoginSessionPayload | null;
+  rephoneProof: string | null;
+  rephoneProofExpiresAt: string | null;
+};
+
+/** API-ACC-23 소셜 콜백 완료(연결) (POST /api/me/account/social-links/callbacks) */
+export type SocialLinkCallbackRequest = {
+  authorizationId: string;
+  code: string;
+};
+
+export type SocialLinkCallbackResponse = {
+  result: 'LINKED' | 'ALREADY_LINKED';
+  provider: SocialProviderCode;
+};
+
+/** API-ACC-95 소셜 계정 연결 해제 (POST /api/me/account/social-links/unlinks) */
+export type SocialUnlinkRequest = {
+  provider: SocialProviderCode;
+  currentPassword: string;
+};
+
+export type SocialUnlinkResponse = {
+  result: 'UNLINKED' | 'ALREADY_UNLINKED';
+  provider: SocialProviderCode;
+};
+
+/** API-ACC-76 탈퇴 결과 확인 증표 사전 발급 (POST /api/me/account/withdrawal-receipts) */
+export type WithdrawalReceiptResponse = {
+  receipt: string;
+  expiresAt: string;
+};
+
+/** API-ACC-25 소셜 콜백 완료(탈퇴 재인증) (POST /api/me/account/withdrawal-reauths/callbacks) */
+export type WithdrawalReauthCallbackRequest = {
+  authorizationId: string;
+  code: string;
+};
+
+export type WithdrawalReauthCallbackResponse = {
+  reauthProof: string;
+  expiresAt: string;
+};
+
+/** API-ACC-26 · API-ACC-15 거절 사유 범주 */
+export type WithdrawalRejectCategory =
+  | 'RENTAL_IN_PROGRESS'
+  | 'FEE_PENDING'
+  | 'PAYMENT_ARREARS'
+  | 'REFUND_IN_PROGRESS'
+  | 'REQUEST_IN_PROGRESS';
+
+export const WITHDRAWAL_REJECT_MESSAGES: Record<WithdrawalRejectCategory, string> = {
+  RENTAL_IN_PROGRESS: '진행 중인 대여 요청이나 대여가 끝난 뒤 다시 신청해 주세요.',
+  FEE_PENDING: '요금 처리가 끝난 뒤 다시 신청해 주세요.',
+  PAYMENT_ARREARS: '결제 결과 확인·미납 납부 뒤 다시 신청해 주세요.',
+  REFUND_IN_PROGRESS: '환불이 끝난 뒤 다시 신청해 주세요.',
+  REQUEST_IN_PROGRESS: '대여 요청 결과를 확인한 뒤 다시 신청해 주세요.',
+};
+
+/** API-ACC-26 탈퇴 신청 (POST /api/me/account/withdrawals) */
+export type WithdrawalVerification =
+  | { type: 'PASSWORD'; password: string }
+  | { type: 'SOCIAL_REAUTH'; reauthProof: string };
+
+export type WithdrawalSubmitRequest = {
+  receipt: string;
+  verification: WithdrawalVerification;
+  isWithdrawalAgreed: boolean;
+  isForfeitAgreed: boolean;
+};
+
+export type WithdrawalSubmitResponse = {
+  withdrawalRequestId: string;
+  status: 'CONFIRMED' | 'PENDING' | 'RESTORED';
+  rejectCategory: WithdrawalRejectCategory | null;
+  acceptedAt: string;
+};
+
+/** API-ACC-15 탈퇴 결과 조회 (POST /api/account/withdrawal-results) */
+export type WithdrawalResultStatus =
+  | 'PENDING'
+  | 'CONFIRMED'
+  | 'RESTORED'
+  | 'NOT_RECEIVED'
+  | 'EXPIRED';
+
+export type WithdrawalResultResponse = {
+  status: WithdrawalResultStatus;
+  rejectCategory: WithdrawalRejectCategory | null;
+  canResubmit: boolean;
+};

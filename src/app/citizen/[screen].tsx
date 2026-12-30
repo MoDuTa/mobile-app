@@ -1,4 +1,5 @@
 import { Redirect, Stack, router, useLocalSearchParams } from 'expo-router';
+import { WithdrawalResultScreen, WithdrawalScreen } from '@/features/account/withdrawal';
 import { Account, AuthLogin, ChangePassword, FindLoginId, Mileage, Records, ResetPassword, SignUp } from '@/features/citizen/account';
 import { Arrears, Catalog, Checkout, OwnedPasses, PaymentResult, ProductPage } from '@/features/citizen/commerce';
 import { Policy, Search, StationDetail } from '@/features/citizen/explore';
@@ -21,6 +22,8 @@ const routes: Record<Screen, { title: string; component: React.ComponentType<{ i
   'find-id': { title: '아이디 찾기', component: FindLoginId, public: true },
   'reset-password': { title: '비밀번호 재설정', component: ResetPassword, public: true },
   'change-password': { title: '비밀번호 변경', component: ChangePassword },
+  withdrawal: { title: '회원 탈퇴', component: WithdrawalScreen },
+  'withdrawal-result': { title: '탈퇴 결과 조회', component: WithdrawalResultScreen, public: true },
   terms: { title: '이용 안내', component: Login, public: true },
   catalog: { title: '도시별 서비스', component: Catalog },
   product: { title: '이용권 상세', component: ProductPage },

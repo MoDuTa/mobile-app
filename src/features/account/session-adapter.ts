@@ -1,4 +1,4 @@
-import { isApiError } from '@/lib/api/errors';
+import { ApiError, isApiError } from '@/lib/api/errors';
 import {
   clearAuthSession,
   getMemoryAuthSession,
@@ -8,8 +8,16 @@ import {
   type SessionType,
   type StoredAuthSession,
 } from '@/lib/api/token-store';
-import { changeMyPassword, citizenLogin, getMyAccount, logoutCurrentSession } from './api';
-import type { LoginSessionPayload, MyAccountResponse } from './types';
+import {
+  changeMyPassword,
+  citizenLogin,
+  completeSocialLoginCallback,
+  getMyAccount,
+  logoutCurrentSession,
+  startSocialLoginAuth,
+} from './api';
+import { openSocialOAuthSession } from './social-oauth';
+import type { LoginSessionPayload, MyAccountResponse, SocialProviderCode } from './types';
 
 export type CitizenApiLoginOutcome =
   | {
@@ -54,31 +62,16 @@ export function toStoredAuthSession(
   };
 }
 
-/**
- * API-ACC-08 + API-ACC-21:
- * Logs in via citizen credentials, persists tokens according to `isAutoLogin`,
- * and fetches `/me/account` to hydrate the citizen profile.
- */
-export async function performCitizenApiLogin(
-  loginId: string,
-  password: string,
+export type CitizenSocialApiLoginOutcome =
+  | CitizenApiLoginOutcome
+  | { result: 'NOT_LINKED' }
+  | { result: 'CANCELLED' };
+
+async function hydrateSessionAfterLogin(
+  payload: LoginSessionPayload,
   isAutoLogin: boolean,
-): Promise<CitizenApiLoginOutcome> {
-  const loginRes = await citizenLogin({ loginId, password, isAutoLogin });
-
-  if (loginRes.result === 'PHONE_REQUIRED') {
-    return {
-      result: 'PHONE_REQUIRED',
-      rephoneProof: loginRes.rephoneProof ?? '',
-      rephoneProofExpiresAt: loginRes.rephoneProofExpiresAt,
-    };
-  }
-
-  if (!loginRes.session) {
-    throw new Error('로그인 세션 정보를 받지 못했습니다.');
-  }
-
-  const stored = toStoredAuthSession(loginRes.session, isAutoLogin, Date.now());
+): Promise<Extract<CitizenApiLoginOutcome, { result: 'LOGGED_IN' }>> {
+  const stored = toStoredAuthSession(payload, isAutoLogin, Date.now());
   await saveAuthSession(stored);
 
   if (stored.sessionType === 'PROCESSING_RESTRICTED') {
@@ -114,10 +107,82 @@ export async function performCitizenApiLogin(
         profileUnavailable: true,
       };
     }
-    // Any other failure leaves the UI logged out, so clear stored tokens to prevent state mismatch.
     await clearAuthSession();
     throw error;
   }
+}
+
+/**
+ * API-ACC-08 + API-ACC-21:
+ * Logs in via citizen credentials, persists tokens according to `isAutoLogin`,
+ * and fetches `/me/account` to hydrate the citizen profile.
+ */
+export async function performCitizenApiLogin(
+  loginId: string,
+  password: string,
+  isAutoLogin: boolean,
+): Promise<CitizenApiLoginOutcome> {
+  const loginRes = await citizenLogin({ loginId, password, isAutoLogin });
+
+  if (loginRes.result === 'PHONE_REQUIRED') {
+    return {
+      result: 'PHONE_REQUIRED',
+      rephoneProof: loginRes.rephoneProof ?? '',
+      rephoneProofExpiresAt: loginRes.rephoneProofExpiresAt,
+    };
+  }
+
+  if (!loginRes.session) {
+    throw new Error('로그인 세션 정보를 받지 못했습니다.');
+  }
+
+  return hydrateSessionAfterLogin(loginRes.session, isAutoLogin);
+}
+
+/**
+ * API-ACC-05 + OAuth Browser + API-ACC-06 + API-ACC-21:
+ * Starts social login authorization, exchanges the callback code, and hydrates profile.
+ * Per D-ACC-12: unlinked social accounts return NOT_LINKED without creating an account.
+ */
+export async function performCitizenSocialApiLogin(
+  provider: SocialProviderCode,
+  isAutoLogin: boolean,
+): Promise<CitizenSocialApiLoginOutcome> {
+  const authStart = await startSocialLoginAuth(provider);
+  const oauthResult = await openSocialOAuthSession(authStart.authorizeUrl, authStart.authorizationId);
+
+  if (oauthResult.status === 'cancelled') {
+    return { result: 'CANCELLED' };
+  }
+  if (oauthResult.status === 'error') {
+    throw new ApiError({
+      status: 0,
+      code: 'SOCIAL_OAUTH_ERROR',
+      message: oauthResult.message,
+    });
+  }
+
+  const callbackRes = await completeSocialLoginCallback({
+    authorizationId: authStart.authorizationId,
+    code: oauthResult.code,
+    isAutoLogin,
+  });
+
+  if (callbackRes.result === 'NOT_LINKED') {
+    return { result: 'NOT_LINKED' };
+  }
+  if (callbackRes.result === 'PHONE_REQUIRED') {
+    return {
+      result: 'PHONE_REQUIRED',
+      rephoneProof: callbackRes.rephoneProof ?? '',
+      rephoneProofExpiresAt: callbackRes.rephoneProofExpiresAt,
+    };
+  }
+  if (!callbackRes.session) {
+    throw new Error('소셜 로그인 세션 정보를 받지 못했습니다.');
+  }
+
+  return hydrateSessionAfterLogin(callbackRes.session, isAutoLogin);
 }
 
 /**

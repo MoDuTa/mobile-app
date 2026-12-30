@@ -11,7 +11,7 @@ import { productFor, type Product } from './city-passes';
 import { bikeTenant, isDemoBike } from './data';
 import { demoOveragePolicy, overageFee, payEnabled, paymentTenant, payTermsVersion, type ConfirmedCard, type Debt, type PayCard, type Payment } from './pay-model';
 
-export type Screen = 'search' | 'station' | 'policy' | 'login' | 'signup' | 'first-login' | 'find-id' | 'reset-password' | 'change-password' | 'terms' | 'catalog' | 'product' | 'checkout' | 'payment' |
+export type Screen = 'search' | 'station' | 'policy' | 'login' | 'signup' | 'first-login' | 'find-id' | 'reset-password' | 'change-password' | 'withdrawal' | 'withdrawal-result' | 'terms' | 'catalog' | 'product' | 'checkout' | 'payment' |
   'passes-owned' | 'scan' | 'rental' | 'unlock' | 'ride' | 'return-guide' | 'result' | 'report' | 'records' | 'mileage' | 'arrears' | 'account' | 'migration-status' | 'pay' | 'card-register';
 
 export function open(screen: Screen, id?: string, bike?: string) {
