@@ -315,10 +315,9 @@ export function Report({ id }: { id?: string }) {
     remoteRental.request.canReportUnlockFailure
       ? remoteRental
       : undefined;
-  const remoteTempLockUnlock =
+  const remoteActiveUnlockReport =
     isRemoteMode &&
     remoteRental?.kind === 'active-rental' &&
-    remoteRental.rental.usageStatus === 'TEMP_LOCKED' &&
     remoteRental.rental.canReportUnlockFailure
       ? remoteRental.rental
       : undefined;
@@ -376,18 +375,18 @@ export function Report({ id }: { id?: string }) {
   const lossRide = isLoss ? effectiveRide : undefined;
   const unlock = isUnlock ? failedUnlock : undefined;
   const unlockPendingRequest = isUnlock ? remotePendingUnlockRequest : undefined;
-  const unlockTempLock = isUnlock ? remoteTempLockUnlock : undefined;
+  const unlockActiveRental = isUnlock ? remoteActiveUnlockReport : undefined;
   const relatedKey = returnRide
     ? 'return:' + returnRide.id
     : unlockPendingRequest
       ? 'unlock:req:' + unlockPendingRequest.request.rentRequestId
-      : unlockTempLock
-        ? 'unlock:temp:' + unlockTempLock.rentalId
+      : unlockActiveRental
+        ? 'unlock:active:' + unlockActiveRental.rentalId
         : unlock
           ? 'unlock:' + unlock.bike + ':' + unlock.until
           : undefined;
   const relatedBike =
-    returnRide?.bike ?? unlockTempLock?.bikeNo ?? unlock?.bike ?? lossRide?.bike;
+    returnRide?.bike ?? unlockActiveRental?.bikeNo ?? unlock?.bike ?? lossRide?.bike;
   const demoReceipt =
     submittedDemo ??
     (relatedKey ? state.reports.find((report) => report.relatedKey === relatedKey) : undefined);
@@ -737,7 +736,7 @@ export function Report({ id }: { id?: string }) {
             onPress={() => open('report', 'return')}
           />
         ) : null}
-        {!isWithdrawing && (failedUnlock || remotePendingUnlockRequest || remoteTempLockUnlock) ? (
+        {!isWithdrawing && (failedUnlock || remotePendingUnlockRequest || remoteActiveUnlockReport) ? (
           <MenuRow
             title="잠금 해제에 실패했어요"
             detail="마지막 잠금 해제 요청의 문제"
@@ -1035,7 +1034,7 @@ export function Report({ id }: { id?: string }) {
               ...(scopedStationId ? { lockedStationId: scopedStationId } : {}),
             };
           }
-        } else if (isUnlock && (remotePendingUnlockRequest || remoteTempLockUnlock || unlock)) {
+        } else if (isUnlock && (remotePendingUnlockRequest || remoteActiveUnlockReport || unlock)) {
           if (remotePendingUnlockRequest) {
             targetTenantId = remotePendingUnlockRequest.slot.tenantId;
             const coords = await resolveCurrentCoordinates();
@@ -1047,17 +1046,27 @@ export function Report({ id }: { id?: string }) {
               ...(description ? { content: description } : {}),
               ...(coords ? { locationLat: coords.latitude, locationLng: coords.longitude } : {}),
             };
-          } else if (remoteTempLockUnlock) {
-            targetTenantId = remoteTempLockUnlock.tenantId;
+          } else if (remoteActiveUnlockReport) {
+            targetTenantId = remoteActiveUnlockReport.tenantId;
             const coords = await resolveCurrentCoordinates();
-            payload = {
-              reportType: 'USAGE_RETURN',
-              subType: 'UNLOCK_FAIL',
-              unlockTarget: 'TEMP_LOCK',
-              rentalId: remoteTempLockUnlock.rentalId,
-              ...(description ? { content: description } : {}),
-              ...(coords ? { locationLat: coords.latitude, locationLng: coords.longitude } : {}),
-            };
+            payload =
+              remoteActiveUnlockReport.usageStatus === 'TEMP_LOCKED'
+                ? {
+                    reportType: 'USAGE_RETURN',
+                    subType: 'UNLOCK_FAIL',
+                    unlockTarget: 'TEMP_LOCK',
+                    rentalId: remoteActiveUnlockReport.rentalId,
+                    ...(description ? { content: description } : {}),
+                    ...(coords ? { locationLat: coords.latitude, locationLng: coords.longitude } : {}),
+                  }
+                : {
+                    reportType: 'USAGE_RETURN',
+                    subType: 'UNLOCK_FAIL',
+                    unlockTarget: 'RENT_REQUEST',
+                    rentRequestId: remoteActiveUnlockReport.rentalId,
+                    ...(description ? { content: description } : {}),
+                    ...(coords ? { locationLat: coords.latitude, locationLng: coords.longitude } : {}),
+                  };
           } else if (unlock) {
             const unlockTenant = extractTenantCodeFromScopedId(
               unlock.mode === 'resume' ? effectiveRide?.id : undefined,

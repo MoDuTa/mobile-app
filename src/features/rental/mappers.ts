@@ -51,7 +51,7 @@ export const RENTAL_REPORT_RESOLUTION_LABELS: Record<RentalReportResolution, str
   SYSTEM_CLOSED: '시스템 자동 종료',
 };
 
-export type RideHistoryPeriodPreset = '3m' | '6m' | '1y' | 'prev1y';
+export type RideHistoryPeriodPreset = '3m' | '6m' | '1y' | 'prev1y' | 'prev2y' | 'prev3y' | 'prev4y';
 
 export const RIDE_HISTORY_PERIOD_OPTIONS: readonly {
   id: RideHistoryPeriodPreset;
@@ -60,7 +60,10 @@ export const RIDE_HISTORY_PERIOD_OPTIONS: readonly {
   { id: '3m', label: '최근 3개월' },
   { id: '6m', label: '최근 6개월' },
   { id: '1y', label: '최근 1년' },
-  { id: 'prev1y', label: '1년 이전(유료)' },
+  { id: 'prev1y', label: '1~2년 전(유료)' },
+  { id: 'prev2y', label: '2~3년 전(유료)' },
+  { id: 'prev3y', label: '3~4년 전(유료)' },
+  { id: 'prev4y', label: '4~5년 전(유료)' },
 ];
 
 /**
@@ -94,7 +97,7 @@ function subtractKstMonths(baseDate: Date, months: number): Date {
 
 /**
  * 프리셋별 `from`/`to` (YYYY-MM-DD, KST) 계산.
- * API-RNT-24: 한 번에 최대 1년(`from`은 `to`의 1년 전 날짜 이후).
+ * API-RNT-24: 한 번에 최대 1년(`from`은 `to`의 1년 전 날짜 이후), 1년 경과 유료 내역은 최대 5년까지 제공.
  */
 export function getRideHistoryDateRange(
   preset: RideHistoryPeriodPreset,
@@ -109,9 +112,10 @@ export function getRideHistoryDateRange(
   if (preset === '1y') {
     return { from: formatKstDate(subtractKstMonths(now, 12)), to: formatKstDate(now) };
   }
-  // prev1y: 오늘의 1년 전 하루 전까지 직전 1년 구간 (1년 경과 유료 건 조회용)
-  const oneYearAgo = subtractKstMonths(now, 12);
-  const prevEnd = new Date(oneYearAgo.getTime() - 24 * 60 * 60 * 1000);
+  const yearsBack =
+    preset === 'prev1y' ? 1 : preset === 'prev2y' ? 2 : preset === 'prev3y' ? 3 : 4;
+  const endBoundary = subtractKstMonths(now, yearsBack * 12);
+  const prevEnd = new Date(endBoundary.getTime() - 24 * 60 * 60 * 1000);
   const prevStart = subtractKstMonths(prevEnd, 12);
   return { from: formatKstDate(prevStart), to: formatKstDate(prevEnd) };
 }

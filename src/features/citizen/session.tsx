@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type Context as ReactContext, type ReactNode } from 'react';
+import { AppState } from 'react-native';
 import { getMyAccount } from '@/features/account/api';
 import { performCitizenApiLogout, type CitizenApiLogoutOutcome } from '@/features/account/session-adapter';
 import type { MyAccountResponse } from '@/features/account/types';
@@ -585,13 +586,22 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!isApiAuthenticated) return;
     let active = true;
-    const requestGen = getAuthGeneration();
-    void fetchCurrentRentalState().then((next) => {
-      if (!active || getAuthGeneration() !== requestGen) return;
-      setRemoteRental(next);
+    const syncRemoteRental = () => {
+      const requestGen = getAuthGeneration();
+      void fetchCurrentRentalState().then((next) => {
+        if (!active || getAuthGeneration() !== requestGen) return;
+        setRemoteRental(next);
+      });
+    };
+    syncRemoteRental();
+    const appStateSub = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState === 'active') {
+        syncRemoteRental();
+      }
     });
     return () => {
       active = false;
+      appStateSub.remove();
     };
   }, [isApiAuthenticated]);
 

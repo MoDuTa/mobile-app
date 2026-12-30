@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiRequest, apiRequestWithPage } from '@/lib/api/client';
 import { isApiConfigured } from '@/lib/api/config';
 import { ApiError } from '@/lib/api/errors';
+import { getMemoryAuthSession, loadAuthSession } from '@/lib/api/token-store';
 import { extractTenantCodeFromScopedId, isValidTenantCode } from '@/features/report/tenants';
 import { getRentalErrorMessage, isRentalTemporarilyUnavailable } from './errors';
 import type {
@@ -215,25 +216,38 @@ export async function getRideDetailBySource(
 /**
  * F-RNT-10 / F-RNT-02 통합 조회 흐름:
  * 1) 중앙 `API-RNT-23`으로 진행 중 슬롯(tenantId, rentRequestId) 확인
+ *    - 자리가 비어 있어도(data: null) 앱에 남은 마지막 요청 번호가 있으면(F-RNT-02)
+ *      일반 세션에서 `API-RNT-06`을 한 번 확인해 실패 사유·해제 실패 신고 버튼을 노출한다.
  * 2) 중앙 503/네트워크 오류 시 로컬에 캐시된 슬롯으로 폴백 (F-RNT-10 E2, F-RNT-02 E2)
- * 3) 지역 `API-RNT-09`(진행 중 대여) → null이면 지역 `API-RNT-06`(대여 결과 확인) 순으로 조회
+ * 3) 지역 `API-RNT-09`(진행 중 대여) → null이면(일반 세션일 때만) 지역 `API-RNT-06`(대여 결과 확인) 순으로 조회
+ *    - 반납 직후 `EV-RNT-11` 반영 전(09=null, 06=CONFIRMED)에는 09를 한 번 더 확인하고 여전히 null이면 종료된 대여(`none`)로 처리한다.
  */
 export async function fetchCurrentRentalState(): Promise<CurrentRentalState> {
+  const session = getMemoryAuthSession() ?? (await loadAuthSession());
+  const isRestrictedSession = session?.sessionType === 'PROCESSING_RESTRICTED';
+
   let slot: CachedRentalSlot | null = null;
   let fromFallbackCache = false;
+  let slotClearedInCentral = false;
 
   try {
     const remoteSlot = await getCurrentRentalSlot();
     if (!remoteSlot) {
-      await clearCachedActiveSlot();
-      return { kind: 'none' };
+      slotClearedInCentral = true;
+      const cached = await loadCachedActiveSlot();
+      if (!cached || isRestrictedSession) {
+        await clearCachedActiveSlot();
+        return { kind: 'none' };
+      }
+      slot = cached;
+    } else {
+      slot = {
+        tenantId: remoteSlot.tenantId,
+        rentRequestId: remoteSlot.rentRequestId,
+        occupiedAt: remoteSlot.occupiedAt,
+      };
+      await saveCachedActiveSlot(slot);
     }
-    slot = {
-      tenantId: remoteSlot.tenantId,
-      rentRequestId: remoteSlot.rentRequestId,
-      occupiedAt: remoteSlot.occupiedAt,
-    };
-    await saveCachedActiveSlot(slot);
   } catch (error) {
     if (isRentalTemporarilyUnavailable(error)) {
       const cached = await loadCachedActiveSlot();
@@ -249,21 +263,29 @@ export async function fetchCurrentRentalState(): Promise<CurrentRentalState> {
   }
 
   try {
-    const activeRental = await getActiveRental(slot.tenantId, slot.rentRequestId);
-    if (activeRental) {
-      return {
-        kind: 'active-rental',
-        slot,
-        rental: activeRental,
-        fromFallbackCache,
-      };
+    if (!slotClearedInCentral) {
+      const activeRental = await getActiveRental(slot.tenantId, slot.rentRequestId);
+      if (activeRental) {
+        return {
+          kind: 'active-rental',
+          slot,
+          rental: activeRental,
+          fromFallbackCache,
+        };
+      }
+    }
+
+    // 탈퇴 처리 중 제한 세션은 API-RNT-06을 호출할 수 없음(RT-GWY-02)
+    if (isRestrictedSession) {
+      await clearCachedActiveSlot();
+      return { kind: 'none' };
     }
 
     const rentRequest = await getRentRequestResult(slot.tenantId, slot.rentRequestId);
     if (rentRequest) {
-      // 대여 확정 직후 타이밍으로 API-RNT-06이 CONFIRMED를 준 경우 API-RNT-09를 한 번 더 확인
-      if (rentRequest.status === 'CONFIRMED' && rentRequest.rental) {
-        const confirmedRental = await getActiveRental(slot.tenantId, rentRequest.rental.rentalId);
+      if (rentRequest.status === 'CONFIRMED') {
+        const rentalIdToCheck = rentRequest.rental?.rentalId ?? slot.rentRequestId;
+        const confirmedRental = await getActiveRental(slot.tenantId, rentalIdToCheck);
         if (confirmedRental) {
           return {
             kind: 'active-rental',
@@ -276,7 +298,11 @@ export async function fetchCurrentRentalState(): Promise<CurrentRentalState> {
             fromFallbackCache,
           };
         }
+        // 반납이 이미 끝난 대여(09=null, 06=CONFIRMED)는 종료 처리해 "대여가 확정됐어요" 루프를 막는다.
+        await clearCachedActiveSlot();
+        return { kind: 'none' };
       }
+
       return {
         kind: 'rent-request',
         slot,
