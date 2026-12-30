@@ -157,3 +157,10 @@ export async function clearAuthSession(): Promise<void> {
   await deletePersistedRaw();
   notify(null);
 }
+
+export async function updateAuthSessionType(sessionType: SessionType): Promise<void> {
+  const current = memorySession ?? (await loadAuthSession());
+  if (!current || current.sessionType === sessionType) return;
+  const updated: StoredAuthSession = { ...current, sessionType };
+  await saveAuthSession(updated);
+}

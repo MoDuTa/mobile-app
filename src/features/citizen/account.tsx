@@ -1,6 +1,14 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { StyleSheet, Switch, View } from 'react-native';
+import { StyleSheet, Switch, TextInput, View } from 'react-native';
+import {
+  completeSocialLinkCallback,
+  startSocialLinkAuth,
+  unlinkSocialAccount,
+} from '@/features/account/api';
+import { openSocialOAuthSession } from '@/features/account/social-oauth';
+import type { SocialProviderCode } from '@/features/account/types';
+import { getUserErrorMessage, isApiError } from '@/lib/api/errors';
 import { AuthLogin, ChangePassword, FindLoginId, providerLabels, ResetPassword, SignUp } from './auth';
 import { cityServiceFor } from './city-passes';
 import { cardLabel, paymentName, paymentStatusLabels, paymentTenant } from './pay-model';
@@ -81,6 +89,7 @@ export function ProfileHome() {
         <Card>
           <Chip tone="amber">탈퇴 처리 중 제한 세션</Chip>
           <TextLine kind="muted">진행 중인 반납, 미납 요금 납부, 로그아웃만 이용할 수 있어요.</TextLine>
+          <Button title="탈퇴 결과 조회" secondary onPress={() => open('withdrawal-result')} />
         </Card>
       ) : null}
       {state.ride ? <MenuRow variant="card" title="이용 중인 자전거" icon="bike" onPress={() => open('ride')} /> : null}
@@ -147,6 +156,11 @@ export function Account() {
   const [confirm, setConfirm] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [reloading, setReloading] = useState(false);
+  const [socialBusy, setSocialBusy] = useState<SocialProviderCode | null>(null);
+  const [unlinkTarget, setUnlinkTarget] = useState<SocialProviderCode | null>(null);
+  const [unlinkPassword, setUnlinkPassword] = useState('');
+  const [socialNotice, setSocialNotice] = useState('');
+  const [socialError, setSocialError] = useState('');
   const isApiMode = state.authMode === 'api';
   const profile = isApiMode ? state.profile : (state.profile ?? demoProfile);
   const blocked = !!state.ride || arrearsTotal(state) > 0 || state.payments.some((item) => item.status === 'pending' || item.status === 'approving' || (item.status === 'paid' && item.fulfillAt && !item.fulfilled));
@@ -192,6 +206,76 @@ export function Account() {
       await refreshMyAccount();
     } finally {
       setReloading(false);
+    }
+  }
+
+  async function handleLinkSocial(provider: SocialProviderCode) {
+    setSocialError('');
+    setSocialNotice('');
+    setSocialBusy(provider);
+    try {
+      const start = await startSocialLinkAuth(provider);
+      const oauth = await openSocialOAuthSession(start.authorizeUrl, start.authorizationId);
+      if (oauth.status === 'cancelled') {
+        return;
+      }
+      if (oauth.status === 'error') {
+        setSocialError(oauth.message);
+        return;
+      }
+      const res = await completeSocialLinkCallback({
+        authorizationId: start.authorizationId,
+        code: oauth.code,
+      });
+      await refreshMyAccount();
+      const label = provider === 'KAKAO' ? '카카오' : '네이버';
+      setSocialNotice(
+        res.result === 'ALREADY_LINKED'
+          ? `${label} 계정이 이미 연결되어 있어요.`
+          : `${label} 계정이 연결됐어요.`,
+      );
+    } catch (err) {
+      // Per API-ACC-23: when response is lost, refresh API-ACC-21 to verify link state.
+      if (isApiError(err) && (err.isNetworkError || err.isTimeout)) {
+        await refreshMyAccount();
+      }
+      setSocialError(getUserErrorMessage(err, '소셜 계정을 연결하지 못했어요.'));
+    } finally {
+      setSocialBusy(null);
+    }
+  }
+
+  async function handleUnlinkSocial() {
+    if (!unlinkTarget) return;
+    if (!unlinkPassword) {
+      setSocialError('현재 비밀번호를 입력해 주세요.');
+      return;
+    }
+    setSocialError('');
+    setSocialNotice('');
+    setSocialBusy(unlinkTarget);
+    try {
+      const res = await unlinkSocialAccount({
+        provider: unlinkTarget,
+        currentPassword: unlinkPassword,
+      });
+      await refreshMyAccount();
+      const label = unlinkTarget === 'KAKAO' ? '카카오' : '네이버';
+      setSocialNotice(
+        res.result === 'ALREADY_UNLINKED'
+          ? `${label} 계정은 이미 연결이 해제되어 있어요.`
+          : `${label} 계정 연결이 해제됐어요.`,
+      );
+      setUnlinkTarget(null);
+      setUnlinkPassword('');
+    } catch (err) {
+      // Per API-ACC-95: when response is lost, refresh API-ACC-21 to verify current link state.
+      if (isApiError(err) && (err.isNetworkError || err.isTimeout)) {
+        await refreshMyAccount();
+      }
+      setSocialError(getUserErrorMessage(err, '소셜 연결을 해제하지 못했어요.'));
+    } finally {
+      setSocialBusy(null);
     }
   }
 
@@ -260,26 +344,99 @@ export function Account() {
         <Card>
           <TextLine kind="heading">간편 로그인 연결</TextLine>
           <InfoRow label="카카오" value={kakaoLinked ? '연결됨' : kakaoTakenByOther ? '다른 계정에 연결됨' : '미연결'} />
-          {!kakaoLinked && !isApiMode ? (
+          {!kakaoLinked ? (
             <Button
-              title="카카오 계정 연결하기"
+              title={socialBusy === 'KAKAO' ? '카카오 연결 중...' : '카카오 계정 연결하기'}
               secondary
-              disabled={kakaoTakenByOther}
-              onPress={() => change((value) => linkSocialToCurrentMember(value, 'kakao'))}
+              disabled={kakaoTakenByOther || socialBusy !== null}
+              onPress={() => {
+                if (isApiMode) {
+                  void handleLinkSocial('KAKAO');
+                  return;
+                }
+                change((value) => linkSocialToCurrentMember(value, 'kakao'));
+              }}
+            />
+          ) : isApiMode ? (
+            <Button
+              title="카카오 연결 해제"
+              secondary
+              disabled={socialBusy !== null}
+              onPress={() => {
+                setSocialError('');
+                setSocialNotice('');
+                setUnlinkTarget('KAKAO');
+                setUnlinkPassword('');
+              }}
             />
           ) : null}
           <InfoRow label="네이버" value={naverLinked ? '연결됨' : naverTakenByOther ? '다른 계정에 연결됨' : '미연결'} />
-          {!naverLinked && !isApiMode ? (
+          {!naverLinked ? (
             <Button
-              title="네이버 계정 연결하기"
+              title={socialBusy === 'NAVER' ? '네이버 연결 중...' : '네이버 계정 연결하기'}
               secondary
-              disabled={naverTakenByOther}
-              onPress={() => change((value) => linkSocialToCurrentMember(value, 'naver'))}
+              disabled={naverTakenByOther || socialBusy !== null}
+              onPress={() => {
+                if (isApiMode) {
+                  void handleLinkSocial('NAVER');
+                  return;
+                }
+                change((value) => linkSocialToCurrentMember(value, 'naver'));
+              }}
+            />
+          ) : isApiMode ? (
+            <Button
+              title="네이버 연결 해제"
+              secondary
+              disabled={socialBusy !== null}
+              onPress={() => {
+                setSocialError('');
+                setSocialNotice('');
+                setUnlinkTarget('NAVER');
+                setUnlinkPassword('');
+              }}
             />
           ) : null}
-          {isApiMode ? (
-            <TextLine kind="muted">소셜 계정 연결·해제(API-ACC-22·23·95)는 다음 단계에서 연동돼요.</TextLine>
+
+          {isApiMode && unlinkTarget ? (
+            <View style={accountStyles.unlinkBox}>
+              <TextLine kind="muted">
+                {unlinkTarget === 'KAKAO' ? '카카오' : '네이버'} 연결을 해제하려면 현재 모두타 비밀번호를 입력해 주세요. (최근 10분 이내 로그인 필요)
+              </TextLine>
+              <TextInput
+                accessibilityLabel="현재 비밀번호"
+                placeholder="현재 비밀번호 입력"
+                placeholderTextColor="#62756C"
+                secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+                value={unlinkPassword}
+                onChangeText={(v) => { setUnlinkPassword(v); setSocialError(''); }}
+                style={accountStyles.unlinkInput}
+              />
+              <View style={accountStyles.unlinkActions}>
+                <View style={accountStyles.unlinkHalf}>
+                  <Button
+                    title="취소"
+                    secondary
+                    disabled={socialBusy !== null}
+                    onPress={() => { setUnlinkTarget(null); setUnlinkPassword(''); setSocialError(''); }}
+                  />
+                </View>
+                <View style={accountStyles.unlinkHalf}>
+                  <Button
+                    title={socialBusy === unlinkTarget ? '해제 중...' : '연결 해제 확인'}
+                    danger
+                    disabled={socialBusy !== null || !unlinkPassword}
+                    onPress={() => { void handleUnlinkSocial(); }}
+                  />
+                </View>
+              </View>
+            </View>
           ) : null}
+
+          {socialNotice ? <TextLine kind="muted">{socialNotice}</TextLine> : null}
+          {socialError ? <TextLine kind="danger">{socialError}</TextLine> : null}
         </Card>
       ) : null}
       {!(isApiMode && state.profileUnavailable) ? (
@@ -301,7 +458,13 @@ export function Account() {
       <Card>
         <TextLine kind="heading">회원 탈퇴 및 정보 삭제</TextLine>
         {isApiMode ? (
-          <TextLine kind="muted">실서버 회원 탈퇴(API-ACC-76·24·25·26·15)는 3단계에서 연동돼요.</TextLine>
+          <>
+            <TextLine kind="muted">
+              진행 중인 대여·결제·미납·환불이 없을 때 본인 확인 후 탈퇴를 신청할 수 있어요.
+            </TextLine>
+            <Button title="회원 탈퇴 신청" secondary onPress={() => open('withdrawal')} />
+            <Button title="탈퇴 진행 결과 조회" secondary onPress={() => open('withdrawal-result')} />
+          </>
         ) : (
           <>
             <TextLine kind="muted">{blocked ? '진행 중인 이용, 결제 또는 미납이 있으면 계정 정보를 삭제할 수 없어요.' : '현재 로그인한 계정의 이용 기록, 이용권, 포인트를 이 기기에서 삭제합니다.'}</TextLine>
@@ -320,4 +483,17 @@ export function Account() {
 const accountStyles = StyleSheet.create({
   toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   toggleCopy: { flex: 1, minWidth: 0, gap: 3 },
+  unlinkBox: { gap: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: color.line },
+  unlinkInput: {
+    minHeight: 46,
+    borderWidth: 1,
+    borderColor: color.line,
+    borderRadius: 12,
+    backgroundColor: color.white,
+    paddingHorizontal: 14,
+    ...type.body,
+    color: color.ink,
+  },
+  unlinkActions: { flexDirection: 'row', gap: 8 },
+  unlinkHalf: { flex: 1 },
 });

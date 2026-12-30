@@ -27,8 +27,22 @@ import type {
   PhoneVerificationCheckResponse,
   SignupPresentationRequest,
   SignupPresentationResponse,
+  SocialAuthorizationResponse,
+  SocialLinkCallbackRequest,
+  SocialLinkCallbackResponse,
+  SocialLoginCallbackRequest,
+  SocialLoginCallbackResponse,
+  SocialProviderCode,
+  SocialUnlinkRequest,
+  SocialUnlinkResponse,
   TokenRefreshRequest,
   TokenRefreshResponse,
+  WithdrawalReauthCallbackRequest,
+  WithdrawalReauthCallbackResponse,
+  WithdrawalReceiptResponse,
+  WithdrawalResultResponse,
+  WithdrawalSubmitRequest,
+  WithdrawalSubmitResponse,
 } from './types';
 import { normalizeDomesticPhoneDigits } from './validation';
 
@@ -237,5 +251,111 @@ export function submitPasswordReset(
       birthDate: payload.birthDate.trim(),
       newPassword: payload.newPassword,
     },
+  });
+}
+
+// =========================================================================
+// Phase 3: Social Login / Link / Unlink · Member Withdrawal & Result
+// =========================================================================
+
+/** API-ACC-05: 소셜 인가 시작(로그인) */
+export function startSocialLoginAuth(
+  provider: SocialProviderCode,
+): Promise<SocialAuthorizationResponse> {
+  return apiRequest<SocialAuthorizationResponse>('/account/social/login-authorizations', {
+    method: 'POST',
+    body: { provider },
+  });
+}
+
+/** API-ACC-06: 소셜 콜백 완료(로그인) */
+export function completeSocialLoginCallback(
+  payload: SocialLoginCallbackRequest,
+): Promise<SocialLoginCallbackResponse> {
+  return apiRequest<SocialLoginCallbackResponse>('/account/social/login-callbacks', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+/** API-ACC-22: 소셜 연결 시작 */
+export function startSocialLinkAuth(
+  provider: SocialProviderCode,
+): Promise<SocialAuthorizationResponse> {
+  return apiRequest<SocialAuthorizationResponse>('/me/account/social-links/authorizations', {
+    method: 'POST',
+    auth: true,
+    body: { provider },
+  });
+}
+
+/** API-ACC-23: 소셜 콜백 완료(연결) */
+export function completeSocialLinkCallback(
+  payload: SocialLinkCallbackRequest,
+): Promise<SocialLinkCallbackResponse> {
+  return apiRequest<SocialLinkCallbackResponse>('/me/account/social-links/callbacks', {
+    method: 'POST',
+    auth: true,
+    body: payload,
+  });
+}
+
+/** API-ACC-95: 소셜 계정 연결 해제 */
+export function unlinkSocialAccount(
+  payload: SocialUnlinkRequest,
+): Promise<SocialUnlinkResponse> {
+  return apiRequest<SocialUnlinkResponse>('/me/account/social-links/unlinks', {
+    method: 'POST',
+    auth: true,
+    body: payload,
+  });
+}
+
+/** API-ACC-76: 탈퇴 결과 확인 증표 사전 발급 */
+export function issueWithdrawalReceipt(): Promise<WithdrawalReceiptResponse> {
+  return apiRequest<WithdrawalReceiptResponse>('/me/account/withdrawal-receipts', {
+    method: 'POST',
+    auth: true,
+  });
+}
+
+/** API-ACC-24: 소셜 인가 시작(탈퇴 재인증) */
+export function startWithdrawalReauthAuth(
+  provider: SocialProviderCode,
+): Promise<SocialAuthorizationResponse> {
+  return apiRequest<SocialAuthorizationResponse>('/me/account/withdrawal-reauths/authorizations', {
+    method: 'POST',
+    auth: true,
+    body: { provider },
+  });
+}
+
+/** API-ACC-25: 소셜 콜백 완료(탈퇴 재인증) */
+export function completeWithdrawalReauthCallback(
+  payload: WithdrawalReauthCallbackRequest,
+): Promise<WithdrawalReauthCallbackResponse> {
+  return apiRequest<WithdrawalReauthCallbackResponse>('/me/account/withdrawal-reauths/callbacks', {
+    method: 'POST',
+    auth: true,
+    body: payload,
+  });
+}
+
+/** API-ACC-26: 탈퇴 신청 */
+export function submitWithdrawal(
+  payload: WithdrawalSubmitRequest,
+): Promise<WithdrawalSubmitResponse> {
+  return apiRequest<WithdrawalSubmitResponse>('/me/account/withdrawals', {
+    method: 'POST',
+    auth: true,
+    body: payload,
+  });
+}
+
+/** API-ACC-15: 탈퇴 결과 조회 (비로그인 공개 경로) */
+export function lookupWithdrawalResult(receipt: string): Promise<WithdrawalResultResponse> {
+  return apiRequest<WithdrawalResultResponse>('/account/withdrawal-results', {
+    method: 'POST',
+    body: { receipt },
   });
 }

@@ -18,6 +18,7 @@ import { PolicyConsentList } from '@/features/account/policy-consent-list';
 import {
   performCitizenApiLogin,
   performCitizenApiPasswordChange,
+  performCitizenSocialApiLogin,
 } from '@/features/account/session-adapter';
 import type { ConsentSubmission, PhoneChallengeResponse } from '@/features/account/types';
 import {
@@ -455,15 +456,9 @@ export function AuthLogin({ onComplete, onSignUp, standalone = false }: { onComp
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [phoneRequiredNotice, setPhoneRequiredNotice] = useState<string | null>(null);
+  const [notLinkedProvider, setNotLinkedProvider] = useState<SocialProvider | null>(null);
   const [socialBusy, setSocialBusy] = useState<SocialProvider | null>(null);
   const apiEnabled = isApiConfigured();
-  const [pendingSocial, setPendingSocial] = useState<{
-    provider: SocialProvider;
-    phone: string;
-    phoneVerified: boolean;
-    name: string;
-    consents: ConsentMap;
-  } | null>(null);
   const socialTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => () => {
@@ -485,6 +480,7 @@ export function AuthLogin({ onComplete, onSignUp, standalone = false }: { onComp
 
     setError('');
     setPhoneRequiredNotice(null);
+    setNotLinkedProvider(null);
 
     if (apiEnabled) {
       setSubmitting(true);
@@ -543,8 +539,48 @@ export function AuthLogin({ onComplete, onSignUp, standalone = false }: { onComp
     );
   }
 
-  function startSocialLogin(provider: SocialProvider) {
+  async function startSocialLogin(provider: SocialProvider) {
     setError('');
+    setPhoneRequiredNotice(null);
+    setNotLinkedProvider(null);
+
+    if (apiEnabled) {
+      setSocialBusy(provider);
+      try {
+        const outcome = await performCitizenSocialApiLogin(
+          provider === 'kakao' ? 'KAKAO' : 'NAVER',
+          rememberMe,
+        );
+        if (outcome.result === 'CANCELLED') {
+          return;
+        }
+        if (outcome.result === 'NOT_LINKED') {
+          setNotLinkedProvider(provider);
+          return;
+        }
+        if (outcome.result === 'PHONE_REQUIRED') {
+          setPhoneRequiredNotice(
+            '전화번호 재등록이 필요한 계정이에요. 새 전화번호 등록 절차(API-ACC-91)를 마친 뒤 다시 로그인해 주세요.',
+          );
+          return;
+        }
+        change((value) =>
+          signInApiMember(value, {
+            sessionType: outcome.session.sessionType,
+            rememberMe,
+            account: outcome.account,
+            profileUnavailable: outcome.profileUnavailable,
+          }),
+        );
+        onComplete?.();
+      } catch (err) {
+        setError(getUserErrorMessage(err, '소셜 로그인에 실패했어요. 다시 시도해 주세요.'));
+      } finally {
+        setSocialBusy(null);
+      }
+      return;
+    }
+
     setSocialBusy(provider);
     if (socialTimer.current) clearTimeout(socialTimer.current);
     socialTimer.current = setTimeout(() => {
@@ -554,120 +590,9 @@ export function AuthLogin({ onComplete, onSignUp, standalone = false }: { onComp
         completeLogin(existing, rememberMe);
         return;
       }
-      setPendingSocial({
-        provider,
-        phone: '',
-        phoneVerified: false,
-        name: '',
-        consents: { ...emptyConsents },
-      });
-    }, 450);
-  }
-
-  function finishSocialSignUp() {
-    if (!pendingSocial) return;
-    if (!pendingSocial.phoneVerified) {
-      setError('휴대폰 문자 인증을 먼저 완료해 주세요.');
-      return;
-    }
-    const trimmedName = pendingSocial.name.trim();
-    if (trimmedName.length < 2) {
-      setError('이름은 2자 이상 입력해 주세요.');
-      return;
-    }
-    const requiredOk = pendingSocial.consents.service && pendingSocial.consents.privacy && pendingSocial.consents.location;
-    if (!requiredOk) {
-      setError('필수 약관에 모두 동의해 주세요.');
-      return;
-    }
-
-    const normalizedPhone = normalizePhone(pendingSocial.phone);
-    // Account spec (API-ACC-07): 같은 번호·같은 이름의 기존 일반 계정이 있으면 연결
-    const existingMember = state.registeredAccounts.find(
-      (acc) => normalizePhone(acc.phone) === normalizedPhone && acc.name === trimmedName,
-    );
-
-    const profile: MemberProfile = existingMember
-      ? {
-          id: existingMember.id,
-          loginId: existingMember.loginId,
-          name: existingMember.name,
-          phone: existingMember.phone,
-          provider: pendingSocial.provider,
-          linkedProviders: [pendingSocial.provider],
-          appNotificationEnabled: existingMember.appNotificationEnabled,
-          createdAt: existingMember.createdAt,
-        }
-      : {
-          id: `${pendingSocial.provider}-${Date.now()}`,
-          name: trimmedName,
-          phone: normalizedPhone,
-          provider: pendingSocial.provider,
-          linkedProviders: [pendingSocial.provider],
-          appNotificationEnabled: true,
-          createdAt: Date.now(),
-        };
-
-    completeLogin(profile, rememberMe, pendingSocial.provider);
-  }
-
-  if (pendingSocial) {
-    const meta = socialMeta[pendingSocial.provider];
-    const requiredOk = pendingSocial.consents.service && pendingSocial.consents.privacy && pendingSocial.consents.location;
-    const canSubmit = pendingSocial.phoneVerified && pendingSocial.name.trim().length >= 2 && requiredOk;
-    return (
-      <Page
-        standalone={standalone}
-        title={`${meta.label} 계정으로 가입`}
-        subtitle="처음 사용하는 소셜 계정이에요. 휴대폰 확인과 이름 입력, 필수 약관 동의 후 시작할 수 있어요."
-      >
-        <View style={authStyles.socialProfileCard}>
-          <View style={[authStyles.providerBadge, { backgroundColor: meta.badgeBg }]}>
-            <Copy style={[authStyles.providerBadgeText, { color: meta.badgeFg }]}>{meta.label} 인증 완료</Copy>
-          </View>
-          <TextLine kind="muted">같은 휴대폰 번호와 이름의 기존 계정이 있으면 자동으로 연결돼요.</TextLine>
-          <PhoneVerificationBlock
-            phone={pendingSocial.phone}
-            onChangePhone={(phone) => setPendingSocial((prev) => prev ? { ...prev, phone, phoneVerified: false } : prev)}
-            verified={pendingSocial.phoneVerified}
-            onVerified={() => setPendingSocial((prev) => prev ? { ...prev, phoneVerified: true } : prev)}
-            onError={setError}
-          />
-          <Field
-            label="이름"
-            placeholder="실명 또는 이름 2자 이상"
-            value={pendingSocial.name}
-            onChangeText={(name) => {
-              setPendingSocial((prev) => prev ? { ...prev, name } : prev);
-              setError('');
-            }}
-          />
-        </View>
-
-        <TermsConsentList
-          value={pendingSocial.consents}
-          onChange={(consents) => {
-            setPendingSocial((prev) => prev ? { ...prev, consents } : prev);
-            setError('');
-          }}
-        />
-
-        {error ? <View accessibilityLiveRegion="polite"><TextLine kind="danger">{error}</TextLine></View> : null}
-
-        <View style={authStyles.stackGap}>
-          <Button
-            title="동의하고 시작하기"
-            disabled={!canSubmit}
-            onPress={finishSocialSignUp}
-          />
-          <Button
-            title="다른 방법으로 로그인"
-            secondary
-            onPress={() => { setPendingSocial(null); setError(''); }}
-          />
-        </View>
-      </Page>
-    );
+      // Per D-ACC-12 (API-ACC-07 abolished): unlinked social accounts cannot auto-signup.
+      setNotLinkedProvider(provider);
+    }, 350);
   }
 
   return (
@@ -749,16 +674,34 @@ export function AuthLogin({ onComplete, onSignUp, standalone = false }: { onComp
         <SocialButton
           provider="kakao"
           busy={socialBusy === 'kakao'}
-          disabled={socialBusy !== null && socialBusy !== 'kakao'}
-          onPress={() => startSocialLogin('kakao')}
+          disabled={submitting || (socialBusy !== null && socialBusy !== 'kakao')}
+          onPress={() => { void startSocialLogin('kakao'); }}
         />
         <SocialButton
           provider="naver"
           busy={socialBusy === 'naver'}
-          disabled={socialBusy !== null && socialBusy !== 'naver'}
-          onPress={() => startSocialLogin('naver')}
+          disabled={submitting || (socialBusy !== null && socialBusy !== 'naver')}
+          onPress={() => { void startSocialLogin('naver'); }}
         />
       </View>
+
+      {notLinkedProvider ? (
+        <View style={authStyles.demoBox} accessibilityLiveRegion="polite">
+          <Chip tone="amber">{socialMeta[notLinkedProvider].label} 미연결 계정</Chip>
+          <Copy style={authStyles.demoText}>
+            연결된 모두타 계정이 없어요. 기존 회원은 아이디로 로그인한 뒤 계정 설정에서 연결해 주세요. 처음 이용하시면 회원가입이나 이관 회원 첫 로그인을 진행해 주세요.
+          </Copy>
+          <View style={authStyles.helpLinks}>
+            <TouchableOpacity activeOpacity={0.7} accessibilityRole="button" onPress={() => (onSignUp ? onSignUp() : open('signup'))} style={authStyles.textLinkButton}>
+              <Copy style={authStyles.demoFillText}>전화번호 회원가입</Copy>
+            </TouchableOpacity>
+            <Copy style={authStyles.linkDot}>·</Copy>
+            <TouchableOpacity activeOpacity={0.7} accessibilityRole="button" onPress={() => open('first-login')} style={authStyles.textLinkButton}>
+              <Copy style={authStyles.demoFillText}>이관 회원 첫 로그인</Copy>
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : null}
 
       <View style={authStyles.signupBanner}>
         <View style={authStyles.signupCopy}>
@@ -788,6 +731,17 @@ export function AuthLogin({ onComplete, onSignUp, standalone = false }: { onComp
           onPress={() => open('first-login')}
         />
       </View>
+
+      {apiEnabled ? (
+        <TouchableOpacity
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          onPress={() => open('withdrawal-result')}
+          style={authStyles.textLinkButton}
+        >
+          <Copy style={authStyles.textLinkMuted}>회원 탈퇴 진행 결과 확인하기</Copy>
+        </TouchableOpacity>
+      ) : null}
 
       {!apiEnabled ? (
         <View style={authStyles.demoBox}>
