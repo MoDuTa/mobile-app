@@ -1,11 +1,16 @@
 import type {
   ArrearsItemStatus,
   ArrearsReason,
+  BillingApplyStatus,
   BillingBlockReason,
+  MockCardType,
+  PartialRefundPolicy,
   PassDisplayReason,
   PassDisplayStatus,
+  PassRefundAttemptStatus,
   PassRefundBlockReason,
   PassRefundRule,
+  PaymentPendingReason,
   PaymentRefundStatus,
   PaymentSourceType,
   PaymentStatus,
@@ -171,14 +176,79 @@ export function getPaymentDateRange(
   };
 }
 
+export const PARTIAL_REFUND_POLICY_LABELS: Record<PartialRefundPolicy, string> = {
+  NONE: '사용 후 부분환불 불가',
+  PRORATED: '남은 일수 비례 부분환불',
+};
+
+export const PASS_REFUND_ATTEMPT_STATUS_LABELS: Record<PassRefundAttemptStatus, string> = {
+  CHECKING: '환불 확인 중',
+  COMPLETED: '환불 완료',
+  REJECTED: '환불 거절',
+};
+
+export const BILLING_APPLY_STATUS_LABELS: Record<BillingApplyStatus, string> = {
+  CHECKING: '청구 반영 확인 중',
+  APPLIED: '반영 완료',
+  ENDED: '종료(미반영)',
+};
+
+export const PAYMENT_PENDING_REASON_LABELS: Record<PaymentPendingReason, string> = {
+  MILEAGE_INSUFFICIENT: '보유 마일리지가 부족해요. 마일리지 사용액을 조정해 다시 시도해 주세요.',
+  MILEAGE_UNAVAILABLE: '마일리지 서비스가 일시적으로 응답하지 않아요. 잠시 후 다시 시도해 주세요.',
+};
+
+export const MOCK_CARD_OPTIONS: readonly { id: MockCardType; label: string }[] = [
+  { id: 'APPROVE', label: '정상 승인' },
+  { id: 'DECLINE', label: '승인 거절' },
+  { id: 'NO_RESPONSE_APPROVE', label: '응답 지연 후 승인' },
+  { id: 'NO_RESPONSE_DECLINE', label: '응답 지연 후 거절' },
+  { id: 'UNREACHABLE', label: '결제사 무응답' },
+  { id: 'LATE_APPROVE', label: '지연 승인' },
+];
+
 const REMOTE_PAYMENT_PREFIX = 'remote-pay:';
+const REMOTE_ORDER_PREFIX = 'remote-order:';
+const REMOTE_ARREARS_PAY_PREFIX = 'remote-arrears-pay:';
 
 export function encodeRemotePaymentRouteId(paymentId: string): string {
   return `${REMOTE_PAYMENT_PREFIX}${paymentId}`;
+}
+
+export function encodeRemoteOrderRouteId(orderId: string): string {
+  return `${REMOTE_ORDER_PREFIX}${orderId}`;
+}
+
+export function encodeRemoteArrearsPaymentRouteId(arrearsPaymentId: string): string {
+  return `${REMOTE_ARREARS_PAY_PREFIX}${arrearsPaymentId}`;
 }
 
 export function decodeRemotePaymentRouteId(rawId: string | undefined): string | null {
   if (!rawId || !rawId.startsWith(REMOTE_PAYMENT_PREFIX)) return null;
   const id = rawId.slice(REMOTE_PAYMENT_PREFIX.length).trim();
   return id || null;
+}
+
+export type RemotePaymentResultTarget =
+  | { kind: 'payment'; paymentId: string }
+  | { kind: 'order'; orderId: string }
+  | { kind: 'arrears-payment'; arrearsPaymentId: string };
+
+export function decodeRemotePaymentResultTarget(
+  rawId: string | undefined,
+): RemotePaymentResultTarget | null {
+  if (!rawId) return null;
+  if (rawId.startsWith(REMOTE_PAYMENT_PREFIX)) {
+    const paymentId = rawId.slice(REMOTE_PAYMENT_PREFIX.length).trim();
+    return paymentId ? { kind: 'payment', paymentId } : null;
+  }
+  if (rawId.startsWith(REMOTE_ORDER_PREFIX)) {
+    const orderId = rawId.slice(REMOTE_ORDER_PREFIX.length).trim();
+    return orderId ? { kind: 'order', orderId } : null;
+  }
+  if (rawId.startsWith(REMOTE_ARREARS_PAY_PREFIX)) {
+    const arrearsPaymentId = rawId.slice(REMOTE_ARREARS_PAY_PREFIX.length).trim();
+    return arrearsPaymentId ? { kind: 'arrears-payment', arrearsPaymentId } : null;
+  }
+  return null;
 }
