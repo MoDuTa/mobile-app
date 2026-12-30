@@ -1686,10 +1686,16 @@ export function ChangePassword() {
         }
         setDone(true);
       } catch (err) {
-        if (isApiError(err) && err.code === 'ACC_CREDENTIAL_CHANGED') {
-          await clearAuthSession();
-          change((value) => signOutMember(value, getUserErrorMessage(err)));
-          return;
+        if (isApiError(err)) {
+          if (err.code === 'ACC_CREDENTIAL_CHANGED') {
+            await clearAuthSession();
+            change((value) => signOutMember(value, getUserErrorMessage(err)));
+            return;
+          }
+          if (err.isTimeout || err.isNetworkError || err.status === 504) {
+            setError('비밀번호가 이미 변경됐을 수 있어요. 새 비밀번호로 로그인되는지 확인해 주세요.');
+            return;
+          }
         }
         setError(getUserErrorMessage(err, '비밀번호를 변경하지 못했어요.'));
       } finally {
