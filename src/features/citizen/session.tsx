@@ -113,6 +113,8 @@ export type Demo = MemberWorkspace & {
   authMode: 'api' | 'demo';
   sessionType?: SessionType;
   myAccount?: MyAccountResponse;
+  /** Tracks which member's workspace is already loaded in the current session so failed profile refreshes don't resurrect old saved state. */
+  loadedMemberId?: string;
   profileUnavailable?: boolean;
   logoutNotice?: string;
   member: boolean; consent: boolean; rememberMe: boolean;
@@ -269,6 +271,7 @@ export function signInApiMember(
     authMode: 'api',
     sessionType: params.sessionType,
     myAccount: params.account ?? undefined,
+    loadedMemberId: profile?.id,
     profileUnavailable: Boolean(params.profileUnavailable),
     logoutNotice: undefined,
     member: true,
@@ -293,6 +296,7 @@ export function signInMember(
     authMode: 'demo',
     sessionType: undefined,
     myAccount: undefined,
+    loadedMemberId: profile.id,
     profileUnavailable: false,
     logoutNotice: undefined,
     member: true,
@@ -417,6 +421,7 @@ export function signOutMember(state: Demo, logoutNotice?: string): Demo {
     authMode: 'demo',
     sessionType: undefined,
     myAccount: undefined,
+    loadedMemberId: undefined,
     profileUnavailable: false,
     logoutNotice,
     member: false,
@@ -475,10 +480,10 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
           return prev;
         }
         const nextProfile = profileFromMyAccount(account);
-        const recoveringWorkspace = !prev.profile;
+        const needsWorkspaceHydration = prev.loadedMemberId !== nextProfile.id;
         const savedWorkspace = prev.memberData[nextProfile.id];
         let withWorkspace = prev;
-        if (recoveringWorkspace) {
+        if (needsWorkspaceHydration) {
           if (!hasWorkspaceActivity(prev)) {
             const target = savedWorkspace ?? emptyWorkspace();
             withWorkspace = settle(
@@ -504,6 +509,7 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
           sessionType: latestSession?.sessionType ?? withWorkspace.sessionType,
           profile: nextProfile,
           myAccount: account,
+          loadedMemberId: nextProfile.id,
           profileUnavailable: false,
         };
       });
@@ -523,6 +529,7 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
           return {
             ...prev,
             sessionType: latestSession?.sessionType ?? prev.sessionType,
+            loadedMemberId: prev.loadedMemberId ?? prev.profile?.id,
             profile: undefined,
             myAccount: undefined,
             profileUnavailable: true,
@@ -690,6 +697,7 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
     const {
       mapFocusRequest: _ignored,
       myAccount: _ignoredAccount,
+      loadedMemberId: _ignoredLoadedMemberId,
       profileUnavailable: _ignoredUnavailable,
       logoutNotice: _ignoredNotice,
       sessionType: _ignoredSessionType,
