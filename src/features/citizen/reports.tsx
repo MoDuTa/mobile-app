@@ -11,6 +11,7 @@ import {
   isReportApiConfigured,
   listMyReportsAcrossTenants,
   loadStoredReportAuth,
+  subscribeReportAuth,
   type ReportSessionType,
 } from '@/features/report/api';
 import {
@@ -116,8 +117,17 @@ function useReportAuth(): RemoteAuthState {
         sessionType: stored?.sessionType ?? null,
       });
     });
+    const unsubscribe = subscribeReportAuth((session) => {
+      if (!active) return;
+      setAuth({
+        ready: true,
+        accessToken: session?.accessToken ?? null,
+        sessionType: session?.sessionType ?? null,
+      });
+    });
     return () => {
       active = false;
+      unsubscribe();
     };
   }, []);
 
@@ -278,7 +288,8 @@ function RemoteReportDetailView({
 export function Report({ id }: { id?: string }) {
   const { state, change } = useCitizen();
   const auth = useReportAuth();
-  const isRemoteMode = isReportApiConfigured() && Boolean(auth.accessToken);
+  const apiConfigured = isReportApiConfigured();
+  const isRemoteMode = apiConfigured && Boolean(auth.accessToken);
   const isWithdrawing = auth.sessionType === 'PROCESSING_RESTRICTED';
 
   const remoteDetailTarget = decodeRemoteReportRouteId(id);
@@ -904,7 +915,7 @@ export function Report({ id }: { id?: string }) {
     const description = content.trim();
     const rawBike = bike.trim();
 
-    if (isReturn && !isRemoteMode && !selectedStation) {
+    if (isReturn && !apiConfigured && !selectedStation) {
       setError('대여소를 선택해 주세요.');
       setShowStations(true);
       return;
@@ -1166,7 +1177,7 @@ export function Report({ id }: { id?: string }) {
           <MenuRow
             title={
               selectedStation?.name ??
-              (isRemoteMode ? '잠근 대여소 선택 (선택)' : '대여소 선택 (필수)')
+              (apiConfigured ? '잠근 대여소 선택 (선택)' : '대여소 선택 (필수)')
             }
             icon="pin"
             detail={
@@ -1266,14 +1277,19 @@ export function Report({ id }: { id?: string }) {
           <TextLine kind="danger">{error}</TextLine>
         </View>
       ) : null}
-      {!isRemoteMode ? (
+      {!apiConfigured ? (
         <TextLine kind="muted">
-          API 서버 또는 로그인 세션이 연결되지 않아 체험 신고로 이 기기에 저장돼요.
+          API 서버가 연결되지 않아 체험 신고로 이 기기에 저장돼요.
+        </TextLine>
+      ) : !auth.accessToken ? (
+        <TextLine kind="muted">
+          신고를 접수하려면 로그인이 필요해요. 다시 로그인한 뒤 이용해 주세요.
         </TextLine>
       ) : null}
       <Button
-        title={isRemoteMode ? '신고 접수' : '체험 신고 접수'}
+        title={apiConfigured ? '신고 접수' : '체험 신고 접수'}
         busy={submitting}
+        disabled={apiConfigured && !auth.accessToken}
         onPress={submit}
       />
     </Page>

@@ -1,5 +1,21 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import Constants from 'expo-constants';
+import { refreshAuthSessionSingleFlight } from '@/lib/api/client';
+import {
+  API_BASE_URL,
+  API_PREFIX,
+  createRequestId,
+  createUuid as createSharedUuid,
+  DEFAULT_TIMEOUT_MS,
+  isApiConfigured,
+} from '@/lib/api/config';
+import {
+  clearAuthSessionIfGeneration,
+  getAuthGeneration,
+  getMemoryAuthSession,
+  isIsoExpired,
+  loadAuthSession,
+  subscribeAuthSession,
+  type SessionType,
+} from '@/lib/api/token-store';
 import {
   getReportErrorMessage,
   ReportApiError,
@@ -29,28 +45,11 @@ import type {
  * Report API 클라이언트 (API-RPT-01, API-RPT-02, API-RPT-03)
  * 기준: MoDuTa/backend@c50a764 docs/report/Report_API명세서.md, docs/공통_API·DB규격.md
  *
- * NOTE: 공통 API 클라이언트(`src/lib/api/client.ts`)가 account PR(#17~#23)에서 도입되는 중이므로
- * 브랜치 충돌을 피하기 위해 report 전용 HTTP 레이어를 분리해 둔다.
- * 동일한 환경 변수(`EXPO_PUBLIC_API_BASE_URL` / `extra.apiBaseUrl`)와 세션 저장 키
- * (`moduta_citizen_auth_session_v1`)를 사용하며, account PR 병합 후 공통 클라이언트로 교체할 수 있다.
+ * 공통 토큰 저장소(`src/lib/api/token-store.ts`)와 단일 락 토큰 재발급(`refreshAuthSessionSingleFlight`)을
+ * 그대로 사용해 모바일(SecureStore)·웹(AsyncStorage)·비자동로그인(메모리) 세션과 401 재발급을 일관 처리한다.
  */
 
-const extraApiBaseUrl =
-  typeof Constants.expoConfig?.extra?.apiBaseUrl === 'string'
-    ? Constants.expoConfig.extra.apiBaseUrl.trim()
-    : '';
-
-const rawBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.trim() || extraApiBaseUrl;
-const API_BASE_URL = rawBaseUrl.replace(/\/+$/, '').replace(/\/api$/i, '');
-const API_PREFIX = '/api';
-const DEFAULT_TIMEOUT_MS = 10_000;
-const AUTH_SESSION_STORAGE_KEY = 'moduta_citizen_auth_session_v1';
-
-export type ReportSessionType =
-  | 'NORMAL'
-  | 'FIRST_CHANGE_RESTRICTED'
-  | 'READY_CHECK_PENDING'
-  | 'PROCESSING_RESTRICTED';
+export type ReportSessionType = SessionType;
 
 type PersistedAuthSession = {
   accessToken: string;
@@ -60,8 +59,10 @@ type PersistedAuthSession = {
 };
 
 export function isReportApiConfigured(): boolean {
-  return API_BASE_URL.length > 0;
+  return isApiConfigured();
 }
+
+export const subscribeReportAuth = subscribeAuthSession;
 
 function buildUrl(path: string, query?: Record<string, string | number | undefined>): string {
   const normalized = path.startsWith('/') ? path : `/${path}`;
@@ -78,57 +79,24 @@ function buildUrl(path: string, query?: Record<string, string | number | undefin
 }
 
 export function createUuid(): string {
-  const cryptoObj = globalThis.crypto;
-  if (cryptoObj && typeof cryptoObj.randomUUID === 'function') {
-    return cryptoObj.randomUUID().toLowerCase();
-  }
-  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
-    const bytes = new Uint8Array(16);
-    cryptoObj.getRandomValues(bytes);
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-  }
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-    const r = Math.floor(Math.random() * 16);
-    const v = c === 'x' ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
+  return createSharedUuid();
 }
 
 export function createReportIdempotencyKey(): string {
-  return createUuid();
-}
-
-function isExpiredIso(iso: string | undefined): boolean {
-  if (!iso) return false;
-  const parsed = Date.parse(iso);
-  return Number.isNaN(parsed) || Date.now() >= parsed;
+  return createSharedUuid();
 }
 
 export async function loadStoredReportAuth(): Promise<PersistedAuthSession | null> {
-  try {
-    const raw = await AsyncStorage.getItem(AUTH_SESSION_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return null;
-    const candidate = parsed as Partial<PersistedAuthSession>;
-    if (typeof candidate.accessToken !== 'string' || !candidate.accessToken.trim()) {
-      return null;
-    }
-    if (isExpiredIso(candidate.sessionAbsoluteExpiresAt)) {
-      return null;
-    }
-    return {
-      accessToken: candidate.accessToken,
-      accessExpiresAt: candidate.accessExpiresAt,
-      sessionAbsoluteExpiresAt: candidate.sessionAbsoluteExpiresAt,
-      sessionType: candidate.sessionType,
-    };
-  } catch {
+  const session = getMemoryAuthSession() ?? (await loadAuthSession());
+  if (!session || !session.accessToken.trim()) {
     return null;
   }
+  return {
+    accessToken: session.accessToken,
+    accessExpiresAt: session.accessExpiresAt,
+    sessionAbsoluteExpiresAt: session.sessionAbsoluteExpiresAt,
+    sessionType: session.sessionType,
+  };
 }
 
 function parseRetryAfter(headerValue: string | null): number | undefined {
@@ -137,7 +105,7 @@ function parseRetryAfter(headerValue: string | null): number | undefined {
   return Number.isFinite(seconds) && seconds >= 0 ? Math.ceil(seconds) : undefined;
 }
 
-async function performReportFetch<TEnvelope>(params: {
+async function executeReportFetch<TEnvelope>(params: {
   path: string;
   method?: 'GET' | 'POST';
   tenantId: string;
@@ -176,7 +144,7 @@ async function performReportFetch<TEnvelope>(params: {
     Accept: 'application/json',
     Authorization: `Bearer ${params.accessToken}`,
     'X-Tenant-ID': params.tenantId,
-    'X-Request-ID': createUuid(),
+    'X-Request-ID': createRequestId(),
   };
 
   if (params.body !== undefined) {
@@ -256,6 +224,74 @@ async function performReportFetch<TEnvelope>(params: {
     return { status: response.status, envelope: parsedBody as TEnvelope };
   } finally {
     clearTimeout(timeoutId);
+  }
+}
+
+async function performReportFetch<TEnvelope>(params: {
+  path: string;
+  method?: 'GET' | 'POST';
+  tenantId: string;
+  accessToken: string;
+  idempotencyKey?: string;
+  query?: Record<string, string | number | undefined>;
+  body?: unknown;
+  timeoutMs?: number;
+}): Promise<{ status: number; envelope: TEnvelope }> {
+  const requestGen = getAuthGeneration();
+  let activeToken = params.accessToken;
+  const currentSession = getMemoryAuthSession() ?? (await loadAuthSession());
+  if (currentSession && getAuthGeneration() === requestGen) {
+    activeToken = currentSession.accessToken;
+    if (isIsoExpired(currentSession.accessExpiresAt, 15_000)) {
+      try {
+        const refreshed = await refreshAuthSessionSingleFlight();
+        if (refreshed && getAuthGeneration() === requestGen) {
+          activeToken = refreshed.accessToken;
+        }
+      } catch (err) {
+        if (err instanceof ReportApiError) throw err;
+        const message = err instanceof Error ? err.message : '세션이 만료됐어요. 다시 로그인해 주세요.';
+        const code =
+          err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
+            ? err.code
+            : 'GWY_TOKEN_EXPIRED';
+        const status =
+          err && typeof err === 'object' && 'status' in err && typeof err.status === 'number'
+            ? err.status
+            : 401;
+        const isNetworkError = Boolean(
+          err && typeof err === 'object' && 'isNetworkError' in err && err.isNetworkError,
+        );
+        const isTimeout = Boolean(
+          err && typeof err === 'object' && 'isTimeout' in err && err.isTimeout,
+        );
+        throw new ReportApiError({ status, code, message, isNetworkError, isTimeout });
+      }
+    }
+  }
+
+  try {
+    return await executeReportFetch<TEnvelope>({ ...params, accessToken: activeToken });
+  } catch (error) {
+    if (error instanceof ReportApiError && error.status === 401) {
+      if (error.code === 'GWY_TOKEN_EXPIRED') {
+        if (getAuthGeneration() !== requestGen) {
+          throw error;
+        }
+        let refreshed = null;
+        try {
+          refreshed = await refreshAuthSessionSingleFlight();
+        } catch {
+          throw error;
+        }
+        if (!refreshed || getAuthGeneration() !== requestGen) {
+          throw error;
+        }
+        return executeReportFetch<TEnvelope>({ ...params, accessToken: refreshed.accessToken });
+      }
+      await clearAuthSessionIfGeneration(requestGen);
+    }
+    throw error;
   }
 }
 
