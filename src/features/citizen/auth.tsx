@@ -963,6 +963,12 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
         setStep(4);
       } catch (err) {
         if (isApiError(err)) {
+          if (err.isTimeout || err.isNetworkError || err.status === 504) {
+            // Per F-ACC-01: when response is lost, keep inputs locked and re-submit with the same proof/consent.
+            setSignupPending(true);
+            setError('가입 응답을 확인하지 못했어요. 입력값을 유지한 채 아래 버튼으로 가입 결과를 다시 확인해 주세요.');
+            return;
+          }
           if (err.code === 'ACC_LOGIN_ID_TAKEN') {
             setSignupPending(false);
             setStep(2);
@@ -1053,6 +1059,13 @@ export function SignUp({ onComplete }: { onComplete?: () => void }) {
             <Copy selectable style={authStyles.recoveryCodeText}>{recoveryCode}</Copy>
             <Copy style={authStyles.demoText}>
               휴대폰 번호 변경이나 계정 복구 시 필요한 코드예요. 이 화면을 벗어나면 다시 볼 수 없으니 안전한 곳에 보관해 주세요.
+            </Copy>
+          </View>
+        ) : apiEnabled ? (
+          <View style={authStyles.demoBox}>
+            <Chip tone="plain">복구 코드 안내</Chip>
+            <Copy style={authStyles.demoText}>
+              복구 코드는 최초 가입 응답에서만 표시돼요. 코드를 확인하지 못했다면 로그인한 뒤 계정 설정에서 복구 코드를 재발급해 주세요.
             </Copy>
           </View>
         ) : null}
@@ -1400,6 +1413,13 @@ export function FindLoginId() {
           phone={phone}
           onChangePhone={(next) => { setPhone(next); setVerified(false); setVerificationId(null); }}
           verified={verified}
+          showVerifiedTimer
+          onResetVerification={() => {
+            setVerified(false);
+            setVerificationId(null);
+            setChallengeKey((prev) => prev + 1);
+            setError('');
+          }}
           onStartChallenge={startFindLoginIdChallenge}
           onCheckChallenge={async (challenge: PhoneChallengeResponse) => {
             const res = await checkPhoneVerification({ verificationId: challenge.verificationId });
@@ -1559,6 +1579,13 @@ export function ResetPassword() {
           phone={phone}
           onChangePhone={(next) => { setPhone(next); setVerified(false); setVerificationId(null); }}
           verified={verified}
+          showVerifiedTimer
+          onResetVerification={() => {
+            setVerified(false);
+            setVerificationId(null);
+            setResetChallengeKey((prev) => prev + 1);
+            setError('');
+          }}
           onStartChallenge={startPasswordResetChallenge}
           onCheckChallenge={async (challenge: PhoneChallengeResponse) => {
             const res = await checkPhoneVerification({ verificationId: challenge.verificationId });

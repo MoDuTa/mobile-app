@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
 import { getUserErrorMessage, isApiError } from '@/lib/api/errors';
 import { clearAuthSession, isIsoExpired, updateAuthSessionType } from '@/lib/api/token-store';
@@ -23,6 +23,7 @@ import {
 import {
   clearWithdrawalReceipt,
   loadWithdrawalReceipt,
+  markWithdrawalReceiptSubmitted,
   saveWithdrawalReceipt,
   type StoredWithdrawalReceipt,
 } from './withdrawal-receipt-store';
@@ -72,11 +73,38 @@ export function WithdrawalScreen() {
         const existing = await loadWithdrawalReceipt();
         const sameOwner = Boolean(existing && (!currentUserId || existing.userId === currentUserId));
         if (existing && sameOwner && !isIsoExpired(existing.expiresAt)) {
-          if (active) {
-            setReceipt(existing);
-            setError('');
+          if (existing.submitted) {
+            // Per F-ACC-09 basic flow 1: check API-ACC-15 before reusing a previously submitted receipt.
+            const prevResult = await lookupWithdrawalResult(existing.receipt);
+            if (!active) return;
+            if (prevResult.status === 'PENDING') {
+              await updateAuthSessionType('PROCESSING_RESTRICTED');
+              router.replace({ pathname: '/citizen/[screen]', params: { screen: 'withdrawal-result' } });
+              return;
+            }
+            if (prevResult.status === 'CONFIRMED') {
+              await clearWithdrawalReceipt();
+              await clearAuthSession();
+              change((value) =>
+                signOutMember(value, '회원 탈퇴가 완료됐어요. 이용해 주셔서 감사합니다.'),
+              );
+              router.replace({ pathname: '/citizen/[screen]', params: { screen: 'login' } });
+              return;
+            }
+            if (prevResult.status === 'NOT_RECEIVED' && prevResult.canResubmit) {
+              setReceipt(existing);
+              setError('');
+              return;
+            }
+            // RESTORED / EXPIRED / non-resubmittable -> discard old receipt and issue a fresh one.
+            await clearWithdrawalReceipt();
+          } else {
+            if (active) {
+              setReceipt(existing);
+              setError('');
+            }
+            return;
           }
-          return;
         }
         const issued = await issueWithdrawalReceipt();
         const saved = await saveWithdrawalReceipt(issued.receipt, issued.expiresAt, currentUserId);
@@ -87,7 +115,12 @@ export function WithdrawalScreen() {
       } catch (err) {
         if (active) {
           setReceipt(null);
-          setError(getUserErrorMessage(err, '탈퇴 확인 증표를 발급하지 못했어요. 잠시 후 다시 시도해 주세요.'));
+          setError(
+            getUserErrorMessage(
+              err,
+              '탈퇴 확인 증표를 준비하거나 기기에 저장하지 못했어요. 잠시 후 다시 시도해 주세요.',
+            ),
+          );
         }
       } finally {
         if (active) setLoadingReceipt(false);
@@ -97,7 +130,7 @@ export function WithdrawalScreen() {
     return () => {
       active = false;
     };
-  }, [currentUserId, isRestricted, receiptReloadSeq]);
+  }, [change, currentUserId, isRestricted, receiptReloadSeq]);
 
   function reloadReceipt() {
     setLoadingReceipt(true);
@@ -171,6 +204,7 @@ export function WithdrawalScreen() {
 
     setSubmitting(true);
     try {
+      await markWithdrawalReceiptSubmitted();
       const res = await submitWithdrawal({
         receipt: receipt.receipt,
         verification:
@@ -182,9 +216,10 @@ export function WithdrawalScreen() {
       });
 
       if (res.status === 'CONFIRMED') {
+        await clearWithdrawalReceipt();
         await clearAuthSession();
         change((value) => signOutMember(value, '회원 탈퇴가 완료됐어요. 이용해 주셔서 감사합니다.'));
-        router.replace({ pathname: '/citizen/[screen]', params: { screen: 'withdrawal-result' } });
+        router.replace({ pathname: '/citizen/[screen]', params: { screen: 'login' } });
         return;
       }
 
@@ -201,9 +236,9 @@ export function WithdrawalScreen() {
       setRestoredReason(rejectMessage(res.rejectCategory));
     } catch (err) {
       if (isApiError(err)) {
-        // Per F-ACC-09 E2: when response is lost (network/timeout), never resubmit —
+        // Per F-ACC-09 E2: when response is lost (network/timeout/504), never resubmit —
         // check API-ACC-15 with the stored receipt first.
-        if (err.isNetworkError || err.isTimeout) {
+        if (err.isNetworkError || err.isTimeout || err.status === 504) {
           router.replace({ pathname: '/citizen/[screen]', params: { screen: 'withdrawal-result' } });
           return;
         }
@@ -409,8 +444,10 @@ export function WithdrawalResultScreen() {
   const [hasReceipt, setHasReceipt] = useState(true);
   const [error, setError] = useState('');
   const [reloadSeq, setReloadSeq] = useState(0);
+  const confirmedRef = useRef(false);
 
   useEffect(() => {
+    if (confirmedRef.current) return;
     let active = true;
     async function checkResult() {
       const saved = await loadWithdrawalReceipt();
@@ -434,9 +471,15 @@ export function WithdrawalResultScreen() {
         const belongsToCurrentSession = !saved.userId || !activeUserId || saved.userId === activeUserId;
 
         if (res.status === 'CONFIRMED') {
+          confirmedRef.current = true;
+          await clearWithdrawalReceipt();
           if (belongsToCurrentSession) {
             await clearAuthSession();
-            change((value) => (value.member ? signOutMember(value) : value));
+            change((value) =>
+              value.member
+                ? signOutMember(value, '회원 탈퇴가 완료됐어요. 이용해 주셔서 감사합니다.')
+                : value,
+            );
           }
         } else if (res.status === 'PENDING') {
           if (belongsToCurrentSession) {
@@ -551,8 +594,8 @@ export function WithdrawalResultScreen() {
           ) : (
             <>
               <Chip tone="plain">확인 기간 만료</Chip>
-              <TextLine kind="heading">결과 확인 기간이 지났어요</TextLine>
-              <TextLine kind="muted">탈퇴 접수 후 24시간이 지나 결과를 더 이상 조회할 수 없어요.</TextLine>
+              <TextLine kind="heading">확인 기간이 지났어요</TextLine>
+              <TextLine kind="muted">탈퇴하려면 새로 신청하고, 이전 신청은 고객센터에 문의해 주세요.</TextLine>
               <Button title="돌아가기" secondary onPress={() => router.dismissTo('/')} />
             </>
           )}

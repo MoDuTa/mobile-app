@@ -3,11 +3,12 @@ import { ActivityIndicator, StyleSheet, TouchableOpacity, View } from 'react-nat
 import { getUserErrorMessage } from '@/lib/api/errors';
 import { type } from '@/features/citizen/typography';
 import { Button, color, Copy, Icon, TextLine } from '@/features/citizen/ui';
-import { issueSignupPresentation } from './api';
+import { getPolicyDocument, issueSignupPresentation } from './api';
 import type {
   ConsentChoice,
   ConsentFlowType,
   ConsentSubmission,
+  PolicyDocumentDetailResponse,
   PolicyPresentationDocument,
   SignupPresentationResponse,
 } from './types';
@@ -31,6 +32,11 @@ function choiceKey(versionId: string, itemCode: string): string {
   return `${versionId}:${itemCode}`;
 }
 
+type DocBodyState =
+  | { status: 'loading' }
+  | { status: 'loaded'; detail: PolicyDocumentDetailResponse }
+  | { status: 'error'; message: string };
+
 type Props = {
   flowType: ConsentFlowType;
   flowId: string;
@@ -40,6 +46,8 @@ type Props = {
 export function PolicyConsentList({ flowType, flowId, onSubmissionChange }: Props) {
   const [presentation, setPresentation] = useState<SignupPresentationResponse | null>(null);
   const [checkedMap, setCheckedMap] = useState<Record<string, boolean>>({});
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [docBodies, setDocBodies] = useState<Record<string, DocBodyState>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reloadSeq, setReloadSeq] = useState(0);
@@ -58,6 +66,8 @@ export function PolicyConsentList({ flowType, flowId, onSubmissionChange }: Prop
         }
         setPresentation(data);
         setCheckedMap(initialMap);
+        setExpandedKey(null);
+        setDocBodies({});
         setError('');
       } catch (err) {
         if (!active) return;
@@ -78,6 +88,31 @@ export function PolicyConsentList({ flowType, flowId, onSubmissionChange }: Prop
     setError('');
     onSubmissionChange(null);
     setReloadSeq((prev) => prev + 1);
+  }
+
+  async function toggleDetail(k: string, doc: PolicyPresentationDocument) {
+    if (expandedKey === k) {
+      setExpandedKey(null);
+      return;
+    }
+    setExpandedKey(k);
+    const existing = docBodies[doc.versionId];
+    if (existing && (existing.status === 'loading' || existing.status === 'loaded')) {
+      return;
+    }
+    setDocBodies((prev) => ({ ...prev, [doc.versionId]: { status: 'loading' } }));
+    try {
+      const detail = await getPolicyDocument(doc.documentPath);
+      setDocBodies((prev) => ({ ...prev, [doc.versionId]: { status: 'loaded', detail } }));
+    } catch (err) {
+      setDocBodies((prev) => ({
+        ...prev,
+        [doc.versionId]: {
+          status: 'error',
+          message: getUserErrorMessage(err, '약관 원문을 불러오지 못했어요. 다시 시도해 주세요.'),
+        },
+      }));
+    }
   }
 
   useEffect(() => {
@@ -168,23 +203,71 @@ export function PolicyConsentList({ flowType, flowId, onSubmissionChange }: Prop
         doc.items.map((item) => {
           const k = choiceKey(doc.versionId, item.itemCode);
           const checked = Boolean(checkedMap[k]);
+          const isOpen = expandedKey === k;
+          const bodyState = docBodies[doc.versionId];
+          const label = labelForItem(doc, item.itemCode);
           return (
-            <TouchableOpacity
-              key={k}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked }}
-              activeOpacity={0.77}
-              onPress={() => toggleOne(k)}
-              style={styles.itemRow}
-            >
-              <View style={[styles.checkbox, checked && styles.checkboxChecked]}>
-                {checked ? <Icon name="check" size={14} tint={color.white} /> : null}
+            <View key={k} style={styles.itemWrap}>
+              <View style={styles.itemRow}>
+                <TouchableOpacity
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked }}
+                  activeOpacity={0.77}
+                  onPress={() => toggleOne(k)}
+                  style={styles.itemTouch}
+                >
+                  <View style={[styles.checkbox, checked && styles.checkboxChecked]}>
+                    {checked ? <Icon name="check" size={14} tint={color.white} /> : null}
+                  </View>
+                  <Copy style={styles.itemLabel}>
+                    <Copy style={styles.reqTag}>{item.isRequired ? '[필수] ' : '[선택] '}</Copy>
+                    {label}
+                  </Copy>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={`${label} 원문 ${isOpen ? '접기' : '보기'}`}
+                  activeOpacity={0.7}
+                  onPress={() => { void toggleDetail(k, doc); }}
+                  style={styles.detailToggle}
+                >
+                  <Copy style={styles.detailToggleText}>{isOpen ? '접기' : '보기'}</Copy>
+                </TouchableOpacity>
               </View>
-              <Copy style={styles.itemLabel}>
-                <Copy style={styles.reqTag}>{item.isRequired ? '[필수] ' : '[선택] '}</Copy>
-                {labelForItem(doc, item.itemCode)}
-              </Copy>
-            </TouchableOpacity>
+              {isOpen ? (
+                <View style={styles.bodyBox}>
+                  {bodyState?.status === 'loading' ? (
+                    <View style={styles.bodyLoading}>
+                      <ActivityIndicator size="small" color={color.accent} />
+                      <Copy style={styles.bodyMuted}>약관 원문을 불러오고 있어요...</Copy>
+                    </View>
+                  ) : bodyState?.status === 'error' ? (
+                    <View style={styles.bodyError}>
+                      <TextLine kind="danger">{bodyState.message}</TextLine>
+                      <Button
+                        title="원문 다시 불러오기"
+                        secondary
+                        onPress={() => {
+                          setDocBodies((prev) => {
+                            const { [doc.versionId]: _drop, ...rest } = prev;
+                            return rest;
+                          });
+                          void toggleDetail(k, doc);
+                        }}
+                      />
+                    </View>
+                  ) : bodyState?.status === 'loaded' ? (
+                    bodyState.detail.status === 'CANCELLED' ? (
+                      <Copy style={styles.bodyMuted}>취소된 문서 버전입니다. 약관 목록을 새로 불러와 주세요.</Copy>
+                    ) : (
+                      <Copy style={styles.bodyText}>
+                        {bodyState.detail.body || bodyState.detail.summary || '표시할 약관 원문이 없습니다.'}
+                      </Copy>
+                    )
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
           );
         }),
       )}
@@ -211,11 +294,15 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   allRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48 },
-  rowCopy: { flex: 1, minWidth: 0, gap: 2 },
+  rowCopy: { flexDirection: 'column', flex: 1, minWidth: 0, gap: 2 },
   allLabel: { ...type.action, color: color.ink },
   allCaption: { ...type.caption, color: color.muted },
   divider: { height: 1, backgroundColor: color.line, marginVertical: 2 },
-  itemRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
+  itemWrap: { gap: 6 },
+  itemRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  itemTouch: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
+  detailToggle: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  detailToggleText: { ...type.label, color: color.accent, fontSize: 13 },
   checkbox: {
     width: 22,
     height: 22,
@@ -230,4 +317,14 @@ const styles = StyleSheet.create({
   checkboxChecked: { backgroundColor: color.accent, borderColor: color.accent },
   itemLabel: { ...type.body, color: color.ink, flex: 1, minWidth: 0 },
   reqTag: { ...type.label, color: color.accent },
+  bodyBox: {
+    padding: 12,
+    borderRadius: 10,
+    backgroundColor: color.soft,
+    gap: 8,
+  },
+  bodyLoading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  bodyError: { gap: 8 },
+  bodyMuted: { ...type.caption, color: color.muted },
+  bodyText: { ...type.caption, color: color.ink, lineHeight: 20 },
 });

@@ -224,8 +224,13 @@ export function FirstLoginMigration() {
           setStep(2);
         }
       } catch (err) {
-        if (isApiError(err) && err.code === 'ACC_FIRST_LOGIN_IDENTITY_MISMATCH') {
-          // Per API-ACC-17: mismatch consumes the SMS challenge.
+        if (
+          isApiError(err) &&
+          (err.code === 'ACC_FIRST_LOGIN_IDENTITY_MISMATCH' ||
+            err.code === 'ACC_FIRST_LOGIN_UNAVAILABLE' ||
+            err.code === 'ACC_SERVICE_NOT_OPENED')
+        ) {
+          // Per API-ACC-17: these errors consume the SMS challenge.
           setChallenge(null);
           setChallengeKey((prev) => prev + 1);
         }
@@ -417,7 +422,7 @@ export function FirstLoginMigration() {
     return (
       <Page
         title="이미 전환된 계정이에요"
-        subtitle="일반 로그인 화면에서 설정한 아이디와 비밀번호로 로그인해 주세요."
+        subtitle="일반 로그인 화면에서 설정한 아이디와 비밀번호로 로그인해 주세요. 복구 코드를 확인하지 못했다면 로그인 후 계정 설정에서 재발급할 수 있어요."
       >
         <Button
           title="로그인하러 가기"
@@ -457,6 +462,13 @@ export function FirstLoginMigration() {
               휴대폰 번호 변경이나 계정 복구 시 필요한 코드예요. 이 화면을 벗어나면 다시 볼 수 없으니 안전한 곳에 보관해 주세요.
             </TextLine>
           </View>
+        ) : apiEnabled ? (
+          <Card>
+            <Chip tone="plain">복구 코드 안내</Chip>
+            <TextLine kind="muted">
+              복구 코드는 최초 전환 응답에서만 표시돼요. 코드를 확인하지 못했다면 로그인한 뒤 계정 설정에서 복구 코드를 재발급해 주세요.
+            </TextLine>
+          </Card>
         ) : null}
 
         <Card>
@@ -492,18 +504,26 @@ export function FirstLoginMigration() {
             onPress={() => { void verifyFirstLogin(); }}
           />
         ) : step === 2 ? (
-          <View style={styles.footerRow}>
-            <View style={styles.footerHalf}>
-              <Button title="이전" secondary disabled={submitting} onPress={() => { setError(''); setStep(1); }} />
+          apiEnabled ? (
+            <Button
+              title={submitting ? '처리 중...' : consentRetry ? '동의 결과 다시 확인' : '동의하고 다음'}
+              disabled={submitting || !allConsentsOk}
+              onPress={() => { void submitConsents(); }}
+            />
+          ) : (
+            <View style={styles.footerRow}>
+              <View style={styles.footerHalf}>
+                <Button title="이전" secondary disabled={submitting} onPress={() => { setError(''); setStep(1); }} />
+              </View>
+              <View style={styles.footerHalf}>
+                <Button
+                  title={submitting ? '처리 중...' : consentRetry ? '동의 결과 다시 확인' : '동의하고 다음'}
+                  disabled={submitting || !allConsentsOk}
+                  onPress={() => { void submitConsents(); }}
+                />
+              </View>
             </View>
-            <View style={styles.footerHalf}>
-              <Button
-                title={submitting ? '처리 중...' : consentRetry ? '동의 결과 다시 확인' : '동의하고 다음'}
-                disabled={submitting || !allConsentsOk}
-                onPress={() => { void submitConsents(); }}
-              />
-            </View>
-          </View>
+          )
         ) : apiEnabled && consentApproved ? (
           <Button
             title={submitting ? '전환 중...' : '계정 전환 완료'}

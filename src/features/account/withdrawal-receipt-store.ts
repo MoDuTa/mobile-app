@@ -9,6 +9,8 @@ export type StoredWithdrawalReceipt = {
   expiresAt: string;
   issuedAt: number;
   userId?: string;
+  /** Marked true right before calling API-ACC-26 so future visits check API-ACC-15 first. */
+  submitted?: boolean;
 };
 
 async function readRaw(): Promise<string | null> {
@@ -23,15 +25,11 @@ async function readRaw(): Promise<string | null> {
 }
 
 async function writeRaw(value: string): Promise<void> {
-  try {
-    if (Platform.OS === 'web') {
-      await AsyncStorage.setItem(RECEIPT_STORAGE_KEY, value);
-      return;
-    }
-    await SecureStore.setItemAsync(RECEIPT_STORAGE_KEY, value);
-  } catch {
-    // Ignore storage write errors; caller still holds receipt in memory for current flow.
+  if (Platform.OS === 'web') {
+    await AsyncStorage.setItem(RECEIPT_STORAGE_KEY, value);
+    return;
   }
+  await SecureStore.setItemAsync(RECEIPT_STORAGE_KEY, value);
 }
 
 async function deleteRaw(): Promise<void> {
@@ -65,6 +63,7 @@ export async function loadWithdrawalReceipt(): Promise<StoredWithdrawalReceipt |
         expiresAt: parsed.expiresAt,
         issuedAt: typeof parsed.issuedAt === 'number' ? parsed.issuedAt : Date.now(),
         userId: typeof parsed.userId === 'string' ? parsed.userId : undefined,
+        submitted: Boolean(parsed.submitted),
       };
     }
   } catch {
@@ -74,6 +73,10 @@ export async function loadWithdrawalReceipt(): Promise<StoredWithdrawalReceipt |
   return null;
 }
 
+/**
+ * Saves the pre-issued withdrawal receipt on device.
+ * Throws if storage fails so submission is blocked per API-ACC-76.
+ */
 export async function saveWithdrawalReceipt(
   receipt: string,
   expiresAt: string,
@@ -83,10 +86,20 @@ export async function saveWithdrawalReceipt(
     receipt,
     expiresAt,
     issuedAt: Date.now(),
+    submitted: false,
     ...(userId ? { userId } : {}),
   };
   await writeRaw(JSON.stringify(entry));
   return entry;
+}
+
+export async function markWithdrawalReceiptSubmitted(): Promise<void> {
+  const current = await loadWithdrawalReceipt();
+  if (!current) {
+    throw new Error('탈퇴 확인 증표를 기기에서 찾지 못했어요. 다시 시도해 주세요.');
+  }
+  if (current.submitted) return;
+  await writeRaw(JSON.stringify({ ...current, submitted: true }));
 }
 
 export async function clearWithdrawalReceipt(): Promise<void> {

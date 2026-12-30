@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, Switch, TextInput, View } from 'react-native';
 import {
   completeSocialLinkCallback,
+  getMyAccount,
   startSocialLinkAuth,
   unlinkSocialAccount,
 } from '@/features/account/api';
@@ -241,8 +242,22 @@ export function Account() {
       );
     } catch (err) {
       // Per API-ACC-23: when response is lost, refresh API-ACC-21 to verify link state.
-      if (isApiError(err) && (err.isNetworkError || err.isTimeout)) {
-        await refreshMyAccount();
+      if (isApiError(err) && (err.isNetworkError || err.isTimeout || err.status === 504)) {
+        try {
+          const latest = await getMyAccount();
+          await refreshMyAccount();
+          const nowLinked =
+            provider === 'KAKAO'
+              ? latest.loginMethods.isKakaoLinked
+              : latest.loginMethods.isNaverLinked;
+          if (nowLinked) {
+            const label = provider === 'KAKAO' ? '카카오' : '네이버';
+            setSocialNotice(`${label} 계정이 연결됐어요.`);
+            return;
+          }
+        } catch {
+          // Fall through to original error message.
+        }
       }
       setSocialError(getUserErrorMessage(err, '소셜 계정을 연결하지 못했어요.'));
     } finally {
@@ -275,8 +290,24 @@ export function Account() {
       setUnlinkPassword('');
     } catch (err) {
       // Per API-ACC-95: when response is lost, refresh API-ACC-21 to verify current link state.
-      if (isApiError(err) && (err.isNetworkError || err.isTimeout)) {
-        await refreshMyAccount();
+      if (isApiError(err) && (err.isNetworkError || err.isTimeout || err.status === 504)) {
+        try {
+          const latest = await getMyAccount();
+          await refreshMyAccount();
+          const stillLinked =
+            unlinkTarget === 'KAKAO'
+              ? latest.loginMethods.isKakaoLinked
+              : latest.loginMethods.isNaverLinked;
+          if (!stillLinked) {
+            const label = unlinkTarget === 'KAKAO' ? '카카오' : '네이버';
+            setSocialNotice(`${label} 계정 연결이 해제됐어요.`);
+            setUnlinkTarget(null);
+            setUnlinkPassword('');
+            return;
+          }
+        } catch {
+          // Fall through to original error message.
+        }
       }
       setSocialError(getUserErrorMessage(err, '소셜 연결을 해제하지 못했어요.'));
     } finally {

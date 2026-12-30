@@ -208,6 +208,27 @@ function hasWorkspaceActivity(raw: Partial<MemberWorkspace> | undefined, legacyA
   );
 }
 
+function mergeById<T extends { id: string }>(primary: readonly T[], secondary: readonly T[]): T[] {
+  const seen = new Set(primary.map((item) => item.id));
+  return [...primary, ...secondary.filter((item) => !seen.has(item.id))];
+}
+
+function mergeWorkspaceActivity(active: MemberWorkspace, saved: MemberWorkspace): MemberWorkspace {
+  return {
+    startingMileage: active.startingMileage,
+    balance: active.balance !== active.startingMileage ? active.balance : saved.balance,
+    cards: mergeById(active.cards, saved.cards),
+    defaultCardId: active.defaultCardId ?? saved.defaultCardId,
+    debts: mergeById(active.debts, saved.debts),
+    passes: mergeById(active.passes, saved.passes),
+    payments: mergeById(active.payments, saved.payments),
+    unlock: active.unlock ?? saved.unlock,
+    ride: active.ride ?? saved.ride,
+    trips: mergeById(active.trips, saved.trips),
+    reports: mergeById(active.reports, saved.reports),
+  };
+}
+
 function snapshotActiveMemberData(state: Demo): Record<string, MemberWorkspace> {
   if (!state.member) return state.memberData;
   const memberId = (state.profile ?? demoProfile).id;
@@ -455,18 +476,29 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
         }
         const nextProfile = profileFromMyAccount(account);
         const recoveringWorkspace = !prev.profile;
-        const restoredWorkspace = recoveringWorkspace
-          ? (prev.memberData[nextProfile.id] ?? emptyWorkspace())
-          : undefined;
-        const withWorkspace = restoredWorkspace
-          ? settle(
+        const savedWorkspace = prev.memberData[nextProfile.id];
+        let withWorkspace = prev;
+        if (recoveringWorkspace) {
+          if (!hasWorkspaceActivity(prev)) {
+            const target = savedWorkspace ?? emptyWorkspace();
+            withWorkspace = settle(
               {
-                ...applyWorkspace(prev, restoredWorkspace),
-                memberData: { ...prev.memberData, [nextProfile.id]: restoredWorkspace },
+                ...applyWorkspace(prev, target),
+                memberData: { ...prev.memberData, [nextProfile.id]: target },
               },
               Date.now(),
-            )
-          : prev;
+            );
+          } else if (savedWorkspace) {
+            const merged = mergeWorkspaceActivity(extractWorkspace(prev), savedWorkspace);
+            withWorkspace = settle(
+              {
+                ...applyWorkspace(prev, merged),
+                memberData: { ...prev.memberData, [nextProfile.id]: merged },
+              },
+              Date.now(),
+            );
+          }
+        }
         return {
           ...withWorkspace,
           sessionType: latestSession?.sessionType ?? withWorkspace.sessionType,

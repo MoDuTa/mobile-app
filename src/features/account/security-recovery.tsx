@@ -3,8 +3,8 @@ import { useRef, useState } from 'react';
 import { StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
 import { createIdempotencyKey, createUuid } from '@/lib/api/config';
 import { getUserErrorMessage, isApiError } from '@/lib/api/errors';
-import { isIsoExpired } from '@/lib/api/token-store';
-import { normalizePhone, useCitizen } from '@/features/citizen/session';
+import { clearAuthSession, isIsoExpired } from '@/lib/api/token-store';
+import { normalizePhone, signOutMember, useCitizen } from '@/features/citizen/session';
 import { type } from '@/features/citizen/typography';
 import { Button, Card, Chip, color, Copy, Field, Icon, Page, TextLine } from '@/features/citizen/ui';
 import {
@@ -40,18 +40,26 @@ function SecurityReauthCard({
   onVerified: (next: { proof: string; expiresAt: string }) => void;
   onError: (msg: string) => void;
 }) {
-  const { state } = useCitizen();
+  const { state, change } = useCitizen();
   const [method, setMethod] = useState<'PASSWORD' | 'SOCIAL'>('PASSWORD');
   const [currentPassword, setCurrentPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  const [recentLoginRequired, setRecentLoginRequired] = useState(false);
 
   const kakaoLinked = Boolean(state.myAccount?.loginMethods.isKakaoLinked);
   const naverLinked = Boolean(state.myAccount?.loginMethods.isNaverLinked);
   const hasSocial = kakaoLinked || naverLinked;
   const isProofValid = Boolean(reauthProof && !isIsoExpired(reauthProof.expiresAt));
 
+  async function handleRelogin() {
+    await clearAuthSession();
+    change((value) => signOutMember(value, '보안을 위해 다시 로그인한 뒤 진행해 주세요.'));
+    router.replace({ pathname: '/citizen/[screen]', params: { screen: 'login' } });
+  }
+
   async function verifyWithPassword() {
     onError('');
+    setRecentLoginRequired(false);
     if (!currentPassword) {
       onError('현재 비밀번호를 입력해 주세요.');
       return;
@@ -62,6 +70,9 @@ function SecurityReauthCard({
       setCurrentPassword('');
       onVerified({ proof: res.reauthProof, expiresAt: res.expiresAt });
     } catch (err) {
+      if (isApiError(err) && err.code === 'ACC_RECENT_LOGIN_REQUIRED') {
+        setRecentLoginRequired(true);
+      }
       onError(getUserErrorMessage(err, '본인 재인증에 실패했어요.'));
     } finally {
       setBusy(false);
@@ -70,6 +81,7 @@ function SecurityReauthCard({
 
   async function verifyWithSocial(provider: SocialProviderCode) {
     onError('');
+    setRecentLoginRequired(false);
     setBusy(true);
     try {
       const start = await startSecuritySocialAuth({ provider, purpose, flowId });
@@ -89,6 +101,9 @@ function SecurityReauthCard({
       const res = await reauthenticateSecurity({ purpose, socialProof: cb.socialProof });
       onVerified({ proof: res.reauthProof, expiresAt: res.expiresAt });
     } catch (err) {
+      if (isApiError(err) && err.code === 'ACC_RECENT_LOGIN_REQUIRED') {
+        setRecentLoginRequired(true);
+      }
       onError(getUserErrorMessage(err, '소셜 본인 재인증에 실패했어요.'));
     } finally {
       setBusy(false);
@@ -170,6 +185,13 @@ function SecurityReauthCard({
           ) : null}
         </View>
       )}
+      {recentLoginRequired ? (
+        <Button
+          title="다시 로그인하기"
+          secondary
+          onPress={() => { void handleRelogin(); }}
+        />
+      ) : null}
     </Card>
   );
 }
@@ -178,7 +200,7 @@ function SecurityReauthCard({
 // 1. 전화번호 변경 화면 (F-ACC-32 · API-ACC-86 · 87 · 88 · 80 · 81 · 82)
 // =========================================================================
 export function PhoneChangeScreen() {
-  const { refreshMyAccount } = useCitizen();
+  const { change, refreshMyAccount } = useCitizen();
   const [flowId] = useState(() => createUuid());
   const [reauth, setReauth] = useState<{ proof: string; expiresAt: string } | null>(null);
   const [newPhone, setNewPhone] = useState('');
@@ -220,15 +242,34 @@ export function PhoneChangeScreen() {
         { newPhone, verificationId, reauthProof: reauth.proof },
         key,
       );
+      if (res.result === 'CHANGED') {
+        // Per F-ACC-32: server ends the current session after phone change; clear local tokens
+        // and show completion + migration notice on login screen without calling GET /me/account.
+        const notice = res.isMigrationLinked
+          ? '휴대폰 번호가 변경됐고 기존 지역 서비스 이관 내역도 함께 연결됐어요. 보안을 위해 다시 로그인해 주세요.'
+          : '휴대폰 번호가 변경됐어요. 보안을 위해 다시 로그인해 주세요.';
+        await clearAuthSession();
+        change((value) => signOutMember(value, notice));
+        router.replace({ pathname: '/citizen/[screen]', params: { screen: 'login' } });
+        return;
+      }
       await refreshMyAccount();
       setDone(res);
     } catch (err) {
-      if (isApiError(err) && (err.code === 'ACC_CODE_NOT_VERIFIED' || err.code === 'ACC_KEY_CONFLICT')) {
-        setReauth(null);
-        setVerified(false);
-        setVerificationId(null);
-        setChallengeKey((prev) => prev + 1);
-        idempotencyKeyRef.current = null;
+      if (isApiError(err)) {
+        if (err.code === 'ACC_PHONE_UNAVAILABLE') {
+          // Keep reauthProof so user can enter another phone number without re-authenticating.
+          setVerified(false);
+          setVerificationId(null);
+          setChallengeKey((prev) => prev + 1);
+          idempotencyKeyRef.current = null;
+        } else if (err.code === 'ACC_CODE_NOT_VERIFIED' || err.code === 'ACC_KEY_CONFLICT') {
+          setReauth(null);
+          setVerified(false);
+          setVerificationId(null);
+          setChallengeKey((prev) => prev + 1);
+          idempotencyKeyRef.current = null;
+        }
       }
       setError(getUserErrorMessage(err, '전화번호를 변경하지 못했어요.'));
     } finally {
@@ -239,11 +280,13 @@ export function PhoneChangeScreen() {
   if (done) {
     return (
       <Page
-        title="전화번호가 변경됐어요"
+        title={done.result === 'UNCHANGED' ? '이미 등록된 번호예요' : '전화번호가 변경됐어요'}
         subtitle={
-          done.isMigrationLinked
-            ? '새 번호에 등록되어 있던 기존 지역 서비스 이관 내역도 함께 연결됐어요.'
-            : '변경된 전화번호가 내 계정에 반영됐어요.'
+          done.result === 'UNCHANGED'
+            ? '현재 계정에 이미 같은 전화번호가 등록되어 있어 변경되지 않았어요.'
+            : done.isMigrationLinked
+              ? '새 번호에 등록되어 있던 기존 지역 서비스 이관 내역도 함께 연결됐어요.'
+              : '변경된 전화번호가 내 계정에 반영됐어요.'
         }
       >
         <Button title="계정 설정으로 돌아가기" onPress={() => router.back()} />
@@ -354,7 +397,7 @@ export function PhoneRegistrationScreen() {
           setProofExpired(true);
           return;
         }
-        if (err.code === 'ACC_CODE_NOT_VERIFIED') {
+        if (err.code === 'ACC_CODE_NOT_VERIFIED' || err.code === 'ACC_PHONE_UNAVAILABLE') {
           setVerified(false);
           setVerificationId(null);
           setChallengeKey((prev) => prev + 1);
@@ -473,6 +516,7 @@ export function AccountRecoveryScreen() {
       ? recoveryCodeInput.trim().length > 0
       : Boolean(socialProof && !isIsoExpired(socialProof.expiresAt));
   const pwRules = checkCitizenPasswordRules(newPassword, { phone: newPhone });
+  const hasPasswordInput = Boolean(currentPassword || newPassword);
   const newPasswordValid = !newPassword || (pwRules.isValid && newPassword === confirmNewPassword);
 
   function getIdempotencyKey(sig: string): string {
@@ -522,6 +566,10 @@ export function AccountRecoveryScreen() {
       setError('복구 코드 입력 또는 기존 연결 소셜 인증이 필요해요.');
       return;
     }
+    if (!hasPasswordInput) {
+      setError('기존 비밀번호 또는 새 비밀번호 중 하나를 입력해 주세요.');
+      return;
+    }
     if (newPassword && !newPasswordValid) {
       setError('새 비밀번호 규칙과 확인 입력을 다시 확인해 주세요.');
       return;
@@ -546,12 +594,22 @@ export function AccountRecoveryScreen() {
       );
       setDone({ recoveryCode: res.recoveryCode, isMigrationLinked: res.isMigrationLinked });
     } catch (err) {
-      if (isApiError(err) && (err.code === 'ACC_CODE_NOT_VERIFIED' || err.code === 'ACC_KEY_CONFLICT')) {
-        setVerified(false);
-        setVerificationId(null);
-        setSocialProof(null);
-        setChallengeKey((prev) => prev + 1);
-        idempotencyKeyRef.current = null;
+      if (isApiError(err)) {
+        if (err.code === 'ACC_PHONE_UNAVAILABLE' || err.code === 'ACC_KEY_CONFLICT') {
+          setVerified(false);
+          setVerificationId(null);
+          setChallengeKey((prev) => prev + 1);
+          idempotencyKeyRef.current = null;
+        } else if (err.code === 'ACC_CODE_NOT_VERIFIED') {
+          // Keep verified SMS within its 5-min window so mistyping recoveryCode/password
+          // does not waste daily SMS quota; clear socialProof if social method was used.
+          if (proofMethod === 'SOCIAL') {
+            setSocialProof(null);
+          }
+          idempotencyKeyRef.current = null;
+          setError('기존 번호, 복구 코드(또는 소셜 인증), 비밀번호를 다시 확인해 주세요. 문자 인증이 만료됐다면 다시 인증해 주세요.');
+          return;
+        }
       }
       setError(getUserErrorMessage(err, '계정을 복구하지 못했어요.'));
     } finally {
@@ -583,7 +641,14 @@ export function AccountRecoveryScreen() {
               이 화면을 벗어나면 다시 볼 수 없어요. 안전한 곳에 보관해 주세요.
             </TextLine>
           </Card>
-        ) : null}
+        ) : (
+          <Card>
+            <Chip tone="amber">복구 코드 재발급 안내</Chip>
+            <TextLine kind="muted">
+              이전 복구 코드는 이미 교체됐지만 새 코드를 표시하지 못했어요. 로그인한 뒤 계정 설정에서 복구 코드를 재발급해 주세요.
+            </TextLine>
+          </Card>
+        )}
       </Page>
     );
   }
@@ -595,7 +660,7 @@ export function AccountRecoveryScreen() {
       footer={
         <Button
           title={submitting ? '복구 중...' : '계정 복구 완료'}
-          disabled={submitting || !prevPhoneValid || !verified || !proofReady || !newPasswordValid}
+          disabled={submitting || !prevPhoneValid || !verified || !proofReady || !hasPasswordInput || !newPasswordValid}
           onPress={() => { void submit(); }}
         />
       }
@@ -615,6 +680,14 @@ export function AccountRecoveryScreen() {
           phone={newPhone}
           onChangePhone={(next) => { setNewPhone(next); setVerified(false); setVerificationId(null); }}
           verified={verified}
+          showVerifiedTimer
+          onResetVerification={() => {
+            setVerified(false);
+            setVerificationId(null);
+            setChallengeKey((prev) => prev + 1);
+            idempotencyKeyRef.current = null;
+            setError('');
+          }}
           onStartChallenge={(formatted) =>
             startSecurityPhoneVerification({
               phone: formatted,
@@ -701,8 +774,8 @@ export function AccountRecoveryScreen() {
       </Card>
 
       <Card>
-        <TextLine kind="heading">3. 비밀번호 확인 또는 새 비밀번호 (선택)</TextLine>
-        <TextLine kind="muted">기존 비밀번호를 기억하면 기존 비밀번호를, 잊으셨다면 새 비밀번호를 입력해 주세요.</TextLine>
+        <TextLine kind="heading">3. 비밀번호 확인 또는 새 비밀번호 설정</TextLine>
+        <TextLine kind="muted">기존 비밀번호를 기억하면 기존 비밀번호를, 잊으셨다면 새 비밀번호를 반드시 입력해 주세요.</TextLine>
         <TextInput
           accessibilityLabel="기존 비밀번호 (선택)"
           placeholder="기존 비밀번호 (보유 시)"
