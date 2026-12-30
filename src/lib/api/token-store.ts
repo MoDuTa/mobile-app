@@ -40,12 +40,18 @@ type SessionListener = (session: StoredAuthSession | null) => void;
 
 let memorySession: StoredAuthSession | null = null;
 let hydrated = false;
+/** Monotonically increasing login/logout generation to prevent stale in-flight races. */
+let authGeneration = 0;
 const listeners = new Set<SessionListener>();
 
 function notify(session: StoredAuthSession | null) {
   for (const listener of listeners) {
     listener(session);
   }
+}
+
+export function getAuthGeneration(): number {
+  return authGeneration;
 }
 
 export function subscribeAuthSession(listener: SessionListener): () => void {
@@ -140,8 +146,10 @@ export async function loadAuthSession(): Promise<StoredAuthSession | null> {
   }
 }
 
+/** Saves a brand-new login session and advances the auth generation. */
 export async function saveAuthSession(session: StoredAuthSession): Promise<void> {
   hydrated = true;
+  authGeneration += 1;
   memorySession = session;
   if (session.isAutoLogin) {
     await writePersistedRaw(JSON.stringify(session));
@@ -151,16 +159,53 @@ export async function saveAuthSession(session: StoredAuthSession): Promise<void>
   notify(session);
 }
 
+/**
+ * Replaces tokens within the SAME login generation (e.g. token refresh).
+ * Returns false and ignores the write if logout or a new login occurred in the meantime.
+ */
+export async function replaceAuthSessionIfGeneration(
+  expectedGeneration: number,
+  session: StoredAuthSession,
+): Promise<boolean> {
+  if (authGeneration !== expectedGeneration || !memorySession) {
+    return false;
+  }
+  hydrated = true;
+  memorySession = session;
+  if (session.isAutoLogin) {
+    await writePersistedRaw(JSON.stringify(session));
+  } else {
+    await deletePersistedRaw();
+  }
+  notify(session);
+  return true;
+}
+
+/** Clears the current session and advances the auth generation. */
 export async function clearAuthSession(): Promise<void> {
   hydrated = true;
+  authGeneration += 1;
   memorySession = null;
   await deletePersistedRaw();
   notify(null);
 }
 
+/**
+ * Clears the session ONLY if the auth generation has not changed since the request started,
+ * preventing a late refresh/401 failure from wiping a newly logged-in session.
+ */
+export async function clearAuthSessionIfGeneration(expectedGeneration: number): Promise<boolean> {
+  if (authGeneration !== expectedGeneration) {
+    return false;
+  }
+  await clearAuthSession();
+  return true;
+}
+
 export async function updateAuthSessionType(sessionType: SessionType): Promise<void> {
+  const gen = authGeneration;
   const current = memorySession ?? (await loadAuthSession());
   if (!current || current.sessionType === sessionType) return;
   const updated: StoredAuthSession = { ...current, sessionType };
-  await saveAuthSession(updated);
+  await replaceAuthSessionIfGeneration(gen, updated);
 }

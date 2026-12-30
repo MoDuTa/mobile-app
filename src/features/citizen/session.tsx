@@ -6,7 +6,7 @@ import { performCitizenApiLogout, type CitizenApiLogoutOutcome } from '@/feature
 import type { MyAccountResponse } from '@/features/account/types';
 import { isApiConfigured } from '@/lib/api/config';
 import { isApiError } from '@/lib/api/errors';
-import { clearAuthSession, getMemoryAuthSession, loadAuthSession, subscribeAuthSession, type SessionType, type StoredAuthSession } from '@/lib/api/token-store';
+import { getAuthGeneration, getMemoryAuthSession, loadAuthSession, subscribeAuthSession, type SessionType } from '@/lib/api/token-store';
 import { productFor, type Product } from './city-passes';
 import { bikeTenant, isDemoBike } from './data';
 import { demoOveragePolicy, overageFee, payEnabled, paymentTenant, payTermsVersion, type ConfirmedCard, type Debt, type PayCard, type Payment } from './pay-model';
@@ -431,45 +431,6 @@ export function deleteCurrentMember(state: Demo): Demo {
 type StorageStatus = 'loading' | 'restored' | 'failed';
 const restoreRetryDelays = [1500, 3000, 5000];
 
-async function restoreApiSessionOnBoot(base: Demo, storedSession: StoredAuthSession): Promise<Demo> {
-  if (storedSession.sessionType === 'PROCESSING_RESTRICTED') {
-    return signInApiMember(base, {
-      sessionType: storedSession.sessionType,
-      rememberMe: storedSession.isAutoLogin,
-      account: null,
-      profileUnavailable: true,
-    });
-  }
-
-  try {
-    const account = await getMyAccount();
-    const latestSession = getMemoryAuthSession() ?? storedSession;
-    return signInApiMember(base, {
-      sessionType: latestSession.sessionType,
-      rememberMe: latestSession.isAutoLogin,
-      account,
-      profileUnavailable: false,
-    });
-  } catch (error) {
-    const latestSession = getMemoryAuthSession();
-    // Preserve session on 503, 403 (e.g. restricted session), or transient network/timeout failures.
-    if (
-      latestSession &&
-      isApiError(error) &&
-      (error.status === 503 || error.status === 403 || error.isNetworkError || error.isTimeout)
-    ) {
-      return signInApiMember(base, {
-        sessionType: latestSession.sessionType,
-        rememberMe: latestSession.isAutoLogin,
-        account: null,
-        profileUnavailable: true,
-      });
-    }
-    await clearAuthSession();
-    return base;
-  }
-}
-
 export function CitizenProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<Demo>(initial);
   const [ready, setReady] = useState(false);
@@ -483,25 +444,53 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
 
   const refreshMyAccount = useCallback(async (): Promise<boolean> => {
     if (!isApiConfigured()) return false;
+    const requestGen = getAuthGeneration();
     try {
       const account = await getMyAccount();
+      if (getAuthGeneration() !== requestGen) return false;
+      const latestSession = getMemoryAuthSession();
       setState((prev) => {
-        if (!prev.member || prev.authMode !== 'api') return prev;
+        if (!prev.member || prev.authMode !== 'api' || getAuthGeneration() !== requestGen) {
+          return prev;
+        }
+        const nextProfile = profileFromMyAccount(account);
+        const recoveringWorkspace = !prev.profile;
+        const restoredWorkspace = recoveringWorkspace
+          ? (prev.memberData[nextProfile.id] ?? emptyWorkspace())
+          : undefined;
+        const withWorkspace = restoredWorkspace
+          ? settle(
+              {
+                ...applyWorkspace(prev, restoredWorkspace),
+                memberData: { ...prev.memberData, [nextProfile.id]: restoredWorkspace },
+              },
+              Date.now(),
+            )
+          : prev;
         return {
-          ...prev,
-          profile: profileFromMyAccount(account),
+          ...withWorkspace,
+          sessionType: latestSession?.sessionType ?? withWorkspace.sessionType,
+          profile: nextProfile,
           myAccount: account,
           profileUnavailable: false,
         };
       });
       return true;
     } catch (error) {
-      if (isApiError(error) && error.status === 503) {
-        // Per API-ACC-21: never display stale member profile when 503 is returned.
+      if (getAuthGeneration() !== requestGen) return false;
+      if (
+        isApiError(error) &&
+        (error.status === 503 || error.status === 403 || error.status === 504 || error.isNetworkError || error.isTimeout)
+      ) {
+        // Per API-ACC-21: never display stale member profile when account info cannot be fetched.
+        const latestSession = getMemoryAuthSession();
         setState((prev) => {
-          if (!prev.member || prev.authMode !== 'api') return prev;
+          if (!prev.member || prev.authMode !== 'api' || getAuthGeneration() !== requestGen) {
+            return prev;
+          }
           return {
             ...prev,
+            sessionType: latestSession?.sessionType ?? prev.sessionType,
             profile: undefined,
             myAccount: undefined,
             profileUnavailable: true,
@@ -522,7 +511,11 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     return subscribeAuthSession((session) => {
       if (session === null) {
-        setState((prev) => (prev.authMode === 'api' && prev.member ? signOutMember(prev) : prev));
+        setState((prev) =>
+          prev.authMode === 'api' && prev.member
+            ? signOutMember(prev, '로그인이 만료됐거나 다른 기기에서 로그인했어요. 다시 로그인해 주세요.')
+            : prev,
+        );
         return;
       }
       setState((prev) => (prev.authMode === 'api' ? { ...prev, sessionType: session.sessionType } : prev));
@@ -550,18 +543,28 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
 
       if (!active || hasUserMutated.current) return;
       if (saved === null) {
+        let shouldHydrateProfile = false;
         if (isApiConfigured()) {
           const storedSession = await loadAuthSession();
           if (storedSession && active && !hasUserMutated.current) {
-            const restoredApi = await restoreApiSessionOnBoot(initial, storedSession);
-            if (active && !hasUserMutated.current) {
-              setState(restoredApi);
-            }
+            const isRestricted = storedSession.sessionType === 'PROCESSING_RESTRICTED';
+            setState(
+              signInApiMember(initial, {
+                sessionType: storedSession.sessionType,
+                rememberMe: storedSession.isAutoLogin,
+                account: null,
+                profileUnavailable: isRestricted,
+              }),
+            );
+            shouldHydrateProfile = !isRestricted;
           }
         }
         if (active) {
           setStorageStatus('restored');
           setReady(true);
+          if (shouldHydrateProfile) {
+            void refreshMyAccount();
+          }
         }
         return;
       }
@@ -613,15 +616,26 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
         };
         if (!active || hasUserMutated.current) return;
         let nextRestored = activeProfile ? settle(restoredState, Date.now()) : restoredState;
+        let shouldHydrateProfile = false;
         if (isApiConfigured()) {
           const storedSession = await loadAuthSession();
           if (storedSession && active && !hasUserMutated.current) {
-            nextRestored = await restoreApiSessionOnBoot(nextRestored, storedSession);
+            const isRestricted = storedSession.sessionType === 'PROCESSING_RESTRICTED';
+            nextRestored = signInApiMember(nextRestored, {
+              sessionType: storedSession.sessionType,
+              rememberMe: storedSession.isAutoLogin,
+              account: null,
+              profileUnavailable: isRestricted,
+            });
+            shouldHydrateProfile = !isRestricted;
           }
         }
         if (!active || hasUserMutated.current) return;
         setState(nextRestored);
         setStorageStatus('restored');
+        if (shouldHydrateProfile) {
+          void refreshMyAccount();
+        }
       } catch {
         // Keep unreadable raw storage untouched instead of overwriting it with empty defaults.
         setStorageStatus('failed');
@@ -635,7 +649,7 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
       active = false;
       if (retryTimer) clearTimeout(retryTimer);
     };
-  }, []);
+  }, [refreshMyAccount]);
 
   useEffect(() => {
     if (!ready || storageStatus !== 'restored') return;
