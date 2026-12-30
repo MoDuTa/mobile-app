@@ -3,6 +3,26 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import {
+  extractTenantCodeFromScopedId,
+  getTenantDisplayName,
+  REPORT_TENANT_OPTIONS,
+} from '@/features/report/tenants';
+import { getPublicStationDetail, searchStations } from '@/features/station/api';
+import {
+  getStationErrorMessage,
+  isPublicStationNotFoundError,
+  isTenantRemovedError,
+} from '@/features/station/errors';
+import {
+  decodeRemoteStationRouteId,
+  encodeRemoteStationRouteId,
+  formatStationInventoryLabel,
+  formatStationStatusLabel,
+  getBoundsForZoom,
+  getStationRegionBanner,
+} from '@/features/station/mappers';
+import type { PublicStationDetail, PublicStationSummary, StationTenantGuide } from '@/features/station/types';
 import { cityServiceFor } from './city-passes';
 import { bikeTenant, stationCount, tenantFor } from './data';
 import type { MapCoordinate } from './map-camera';
@@ -13,13 +33,23 @@ import { initialMapZoom, nationalZoomThreshold } from './naver-map-config';
 import { BrandChip, BrandEmblem, brandForTenant } from './regional-brands';
 import { mileageSummary, useMileageCountdown, useStationFeed, type LiveStation, type MileageSummary } from './station-feed';
 import { arrearsTotal, open, useCitizen, useClock, type Screen } from './session';
-import { Button, Card, color, Copy, Empty, Field, Icon, InfoRow, MenuRow, Page, TextLine, type IconName } from './ui';
+import { Button, Card, Chip, color, Copy, Empty, Field, Icon, InfoRow, MenuRow, Page, TextLine, type IconName } from './ui';
 import { type } from './typography';
 
 export function MapHome() {
   const { state, ready, change } = useCitizen();
   const now = useClock(Boolean(state.ride));
-  const { stations: mapStations, refresh } = useStationFeed();
+  const {
+    stations: mapStations,
+    refresh,
+    isRemoteMode,
+    selectedTenantId,
+    removedTenantIds,
+    selectTenant,
+    updateRemoteBounds,
+    refreshRemoteMap,
+    remoteMapState,
+  } = useStationFeed();
   const reducedMotion = useReducedMotion();
   const mapRef = useRef<MapCanvasRef>(null);
   const [zoomState, setZoomState] = useState<MapZoomState>({
@@ -115,6 +145,28 @@ export function MapHome() {
     return () => clearTimeout(timer);
   }, [ready, recenterOnLocation]);
 
+  useEffect(() => {
+    if (!isRemoteMode) return;
+    const timer = setTimeout(() => {
+      updateRemoteBounds(getBoundsForZoom(selectedTenantId, zoomState.zoom, location));
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [isRemoteMode, selectedTenantId, zoomState.zoom, location, updateRemoteBounds]);
+
+  const activeRentalTenantId = state.ride ? extractTenantCodeFromScopedId(state.ride.id) : undefined;
+  const visibleTenantOptions = REPORT_TENANT_OPTIONS.filter(
+    (opt) => !removedTenantIds.includes(opt.code),
+  );
+  const regionBanner = isRemoteMode && !remoteMapState.loading && !remoteMapState.error
+    ? getStationRegionBanner({
+        tenantGuide: remoteMapState.tenantGuide,
+        hasReturnStation: remoteMapState.hasReturnStation,
+        selectedTenantId,
+        activeRentalTenantId,
+      })
+    : null;
+  const clusterTotalCount = remoteMapState.clusters.reduce((sum, item) => sum + item.stationCount, 0);
+
   return (
     <GestureHandlerRootView style={styles.page}>
       <MapCanvas
@@ -137,7 +189,69 @@ export function MapHome() {
             <Icon name="search" size={21} tint={color.muted} />
             <Copy style={styles.searchText}>대여소·지역·서비스(따릉이, 타슈) 검색</Copy>
           </Pressable>
-          <MileageRefreshBadge />
+          {isRemoteMode ? (
+            <View style={styles.tenantRow}>
+              {visibleTenantOptions.map((opt) => {
+                const active = opt.code === selectedTenantId;
+                return (
+                  <TouchableOpacity
+                    key={opt.code}
+                    activeOpacity={0.78}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => {
+                      closeStation();
+                      selectTenant(opt.code);
+                    }}
+                    style={[styles.tenantPill, active && styles.tenantPillActive]}
+                  >
+                    <Copy style={[styles.tenantPillLabel, active && styles.tenantPillLabelActive]}>
+                      {opt.name}
+                    </Copy>
+                  </TouchableOpacity>
+                );
+              })}
+              {remoteMapState.loading ? (
+                <View style={styles.tenantStatusPill}>
+                  <ActivityIndicator size="small" color={color.accent} />
+                </View>
+              ) : null}
+            </View>
+          ) : (
+            <MileageRefreshBadge />
+          )}
+          {regionBanner ? (
+            <View style={styles.regionBanner}>
+              <Copy style={styles.regionBannerText}>{regionBanner.message}</Copy>
+              {regionBanner.showReturnReportAction ? (
+                <TouchableOpacity accessibilityRole="button" onPress={() => open('report', 'return')}>
+                  <Copy style={styles.locationSettingsText}>반납 문제 신고</Copy>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
+          {isRemoteMode && remoteMapState.error ? (
+            <View style={styles.regionBanner}>
+              <Copy style={styles.regionBannerText}>{remoteMapState.error}</Copy>
+              {!removedTenantIds.includes(selectedTenantId) ? (
+                <TouchableOpacity accessibilityRole="button" onPress={refreshRemoteMap}>
+                  <Copy style={styles.locationSettingsText}>다시 불러오기</Copy>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : isRemoteMode && remoteMapState.mode === 'CLUSTERS' ? (
+            <View style={styles.regionBanner}>
+              <Copy style={styles.regionBannerText}>
+                이 범위에 대여소 {clusterTotalCount.toLocaleString('ko-KR')}곳이 있어요. 확대하거나 검색해 주세요.
+              </Copy>
+              <TouchableOpacity
+                accessibilityRole="button"
+                onPress={() => mapRef.current?.zoomBy(2)}
+              >
+                <Copy style={styles.locationSettingsText}>확대</Copy>
+              </TouchableOpacity>
+            </View>
+          ) : null}
         </View>
       </SafeAreaView>
 
@@ -194,7 +308,17 @@ export function MapHome() {
                   accessibilityRole="button"
                   activeOpacity={0.75}
                   style={styles.detailLinkRow}
-                  onPress={() => open('station', selected.id)}
+                  onPress={() =>
+                    open(
+                      'station',
+                      selected.remoteStation
+                        ? encodeRemoteStationRouteId(
+                            selected.remoteStation.tenantId,
+                            selected.remoteStation.stationId,
+                          )
+                        : selected.id,
+                    )
+                  }
                 >
                   <Copy style={styles.detailLinkText}>대여소 상세 · 이용권 보기</Copy>
                   <Icon name="arrow" size={14} tint={color.accent} />
@@ -228,6 +352,24 @@ const MileageRefreshBadge = memo(function MileageRefreshBadge() {
 });
 
 function StationAvailability({ station }: { station: LiveStation }) {
+  const remote = station.remoteStation;
+  if (remote) {
+    const countKnown = remote.inventory.status === 'INITIAL' || remote.inventory.status === 'CURRENT';
+    const hasStock = countKnown && (remote.inventory.availableCount ?? 0) > 0;
+    const brand = brandForTenant(station.tenant);
+    const tint = hasStock ? brand.primary : color.muted;
+    return (
+      <View style={styles.stock}>
+        <Icon name="bike" size={17} tint={tint} />
+        <Copy style={[styles.stockLabel, hasStock && { color: tint }]}>
+          {formatStationInventoryLabel(remote.inventory)}
+        </Copy>
+        {remote.status === 'PAUSED' || !remote.returnAllowed ? (
+          <Chip tone="amber">{formatStationStatusLabel(remote.status, remote.returnAllowed)}</Chip>
+        ) : null}
+      </View>
+    );
+  }
   const hasStock = !station.stale && (station.bikes ?? 0) > 0;
   const brand = brandForTenant(station.tenant);
   const tint = hasStock ? brand.primary : color.muted;
@@ -271,9 +413,193 @@ function MileagePayoutCard({ summary, compact = false, showEmpty = false }: {
 }
 
 export function Search() {
-  const { change } = useCitizen();
-  const { stations, refresh } = useStationFeed();
+  const { state, change } = useCitizen();
+  const {
+    stations,
+    refresh,
+    isRemoteMode,
+    selectedTenantId,
+    removedTenantIds,
+    selectTenant,
+    markTenantRemoved,
+  } = useStationFeed();
   const [query, setQuery] = useState('');
+  const [remoteResults, setRemoteResults] = useState<PublicStationSummary[]>([]);
+  const [remoteHasMore, setRemoteHasMore] = useState(false);
+  const [remoteMeta, setRemoteMeta] = useState<{
+    tenantGuide: StationTenantGuide;
+    hasReturnStation: boolean;
+  } | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchedOnce, setSearchedOnce] = useState(false);
+  const [searchError, setSearchError] = useState('');
+  const searchSeqRef = useRef(0);
+
+  const visibleTenants = REPORT_TENANT_OPTIONS.filter(
+    (opt) => !removedTenantIds.includes(opt.code),
+  );
+  const activeRentalTenantId = state.ride ? extractTenantCodeFromScopedId(state.ride.id) : undefined;
+
+  async function runRemoteSearch(targetTenantId: string, rawQuery: string) {
+    if (removedTenantIds.includes(targetTenantId)) {
+      setSearchError('운영이 종료되어 철거된 지자체예요. 다른 지역을 선택해 주세요.');
+      return;
+    }
+    const trimmedQuery = rawQuery.trim();
+    if (!trimmedQuery) {
+      setSearchError('대여소 이름을 한 글자 이상 입력해 주세요.');
+      return;
+    }
+    const seq = ++searchSeqRef.current;
+    setSearching(true);
+    setSearchError('');
+    try {
+      const res = await searchStations(targetTenantId, trimmedQuery);
+      if (searchSeqRef.current !== seq) return;
+      setRemoteResults(res.data);
+      setRemoteHasMore(res.page.hasMore);
+      setRemoteMeta({
+        tenantGuide: res.page.tenantGuide,
+        hasReturnStation: res.page.hasReturnStation,
+      });
+      setSearchedOnce(true);
+    } catch (err) {
+      if (searchSeqRef.current !== seq) return;
+      if (isTenantRemovedError(err)) {
+        markTenantRemoved(targetTenantId);
+      }
+      setRemoteResults([]);
+      setRemoteHasMore(false);
+      setRemoteMeta(null);
+      setSearchError(getStationErrorMessage(err));
+    } finally {
+      if (searchSeqRef.current === seq) {
+        setSearching(false);
+      }
+    }
+  }
+
+  if (isRemoteMode) {
+    const regionBanner = remoteMeta
+      ? getStationRegionBanner({
+          tenantGuide: remoteMeta.tenantGuide,
+          hasReturnStation: remoteMeta.hasReturnStation,
+          selectedTenantId,
+          activeRentalTenantId,
+        })
+      : null;
+    return (
+      <Page title="대여소 검색">
+        <View style={styles.tenantRow}>
+          {visibleTenants.map((opt) => {
+            const active = opt.code === selectedTenantId;
+            return (
+              <TouchableOpacity
+                key={opt.code}
+                activeOpacity={0.78}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                onPress={() => {
+                  searchSeqRef.current += 1;
+                  selectTenant(opt.code);
+                  setRemoteResults([]);
+                  setRemoteHasMore(false);
+                  setRemoteMeta(null);
+                  setSearchedOnce(false);
+                  setSearchError('');
+                }}
+                style={[styles.tenantPill, active && styles.tenantPillActive]}
+              >
+                <Copy style={[styles.tenantPillLabel, active && styles.tenantPillLabelActive]}>
+                  {opt.name}
+                </Copy>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+        <Field
+          label="대여소 이름"
+          placeholder="예: 강남역, 시청역"
+          value={query}
+          onChangeText={(value) => {
+            setQuery(value);
+            setSearchError('');
+          }}
+          returnKeyType="search"
+          onSubmitEditing={() => {
+            void runRemoteSearch(selectedTenantId, query);
+          }}
+        />
+        <Button
+          title="검색"
+          icon="search"
+          busy={searching}
+          disabled={!query.trim()}
+          onPress={() => {
+            void runRemoteSearch(selectedTenantId, query);
+          }}
+        />
+        {regionBanner ? (
+          <Card>
+            <Chip tone="amber">지역 안내</Chip>
+            <TextLine>{regionBanner.message}</TextLine>
+          </Card>
+        ) : null}
+        {searchError ? (
+          <Empty title="대여소를 검색하지 못했어요" description={searchError} />
+        ) : searching ? (
+          <Card>
+            <View style={styles.loadingRow}>
+              <ActivityIndicator color={color.accent} />
+              <TextLine kind="muted">대여소를 검색하고 있어요.</TextLine>
+            </View>
+          </Card>
+        ) : searchedOnce ? (
+          remoteResults.length > 0 ? (
+            <>
+              {remoteHasMore ? (
+                <TextLine kind="muted">
+                  검색 결과가 500곳을 넘어요. 검색어를 더 구체적으로 입력해 좁혀 보세요.
+                </TextLine>
+              ) : null}
+              {remoteResults.map((item) => {
+                const statusText =
+                  item.status === 'PAUSED' || !item.returnAllowed
+                    ? formatStationStatusLabel(item.status, item.returnAllowed)
+                    : undefined;
+                const detail = [
+                  item.tenantName ?? getTenantDisplayName(item.tenantId),
+                  formatStationInventoryLabel(item.inventory),
+                  statusText,
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+                return (
+                  <MenuRow
+                    key={item.stationId}
+                    title={item.stationName}
+                    detail={detail}
+                    icon="pin"
+                    onPress={() =>
+                      open('station', encodeRemoteStationRouteId(item.tenantId, item.stationId))
+                    }
+                  />
+                );
+              })}
+            </>
+          ) : (
+            <Empty
+              title="검색 결과가 없어요"
+              description="다른 대여소 이름으로 다시 검색해 주세요."
+            />
+          )
+        ) : (
+          <TextLine kind="muted">선택한 지역의 대여소 이름을 입력해 검색해 주세요.</TextLine>
+        )}
+      </Page>
+    );
+  }
+
   const trimmed = query.trim().toLowerCase();
   const items = stations.filter((item) => {
     if (!trimmed) return true;
@@ -326,8 +652,146 @@ export function Search() {
   );
 }
 
+function RemoteStationDetailView({
+  tenantId,
+  stationId,
+}: {
+  tenantId: string;
+  stationId: string;
+}) {
+  const { state } = useCitizen();
+  const { markTenantRemoved, refreshRemoteMap } = useStationFeed();
+  const [detail, setDetail] = useState<PublicStationDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [isNotFound, setIsNotFound] = useState(false);
+  const [isRemoved, setIsRemoved] = useState(false);
+  const [reloadSeq, setReloadSeq] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    getPublicStationDetail(tenantId, stationId)
+      .then((data) => {
+        if (!active) return;
+        setDetail(data);
+        setError('');
+        setIsNotFound(false);
+        setIsRemoved(false);
+      })
+      .catch((err) => {
+        if (!active) return;
+        const notFound = isPublicStationNotFoundError(err);
+        const removed = isTenantRemovedError(err);
+        if (removed) {
+          markTenantRemoved(tenantId);
+        } else if (notFound) {
+          refreshRemoteMap();
+        }
+        setDetail(null);
+        setIsNotFound(notFound);
+        setIsRemoved(removed);
+        setError(getStationErrorMessage(err));
+      })
+      .finally(() => {
+        if (!active) return;
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [tenantId, stationId, reloadSeq, markTenantRemoved, refreshRemoteMap]);
+
+  if (loading) {
+    return (
+      <Page title="대여소 상세">
+        <Card>
+          <View style={styles.loadingRow}>
+            <ActivityIndicator color={color.accent} />
+            <TextLine kind="muted">대여소 상세 정보를 불러오고 있어요.</TextLine>
+          </View>
+        </Card>
+      </Page>
+    );
+  }
+
+  if (error || !detail) {
+    return (
+      <Page title="대여소 상세">
+        <Empty
+          title={isNotFound ? '대여소를 찾을 수 없어요' : '대여소 정보를 불러오지 못했어요'}
+          description={error || '공개된 대여소 정보가 없어요.'}
+        />
+        {isRemoved ? (
+          <Button title="이용 내역 보기" onPress={() => open('records')} />
+        ) : !isNotFound ? (
+          <Button
+            title="다시 불러오기"
+            onPress={() => {
+              setLoading(true);
+              setError('');
+              setReloadSeq((seq) => seq + 1);
+            }}
+          />
+        ) : null}
+        <Button title="대여소 검색" secondary onPress={() => open('search')} />
+      </Page>
+    );
+  }
+
+  const activeRentalTenantId = state.ride ? extractTenantCodeFromScopedId(state.ride.id) : undefined;
+  const regionBanner = getStationRegionBanner({
+    tenantGuide: detail.tenantGuide,
+    hasReturnStation: detail.hasReturnStation,
+    selectedTenantId: detail.tenantId,
+    activeRentalTenantId,
+  });
+
+  return (
+    <Page title={detail.stationName} subtitle={detail.address}>
+      {regionBanner ? (
+        <Card>
+          <Chip tone="amber">지역 안내</Chip>
+          <TextLine>{regionBanner.message}</TextLine>
+          {regionBanner.showReturnReportAction ? (
+            <Button title="반납 문제 신고" secondary onPress={() => open('report', 'return')} />
+          ) : null}
+        </Card>
+      ) : null}
+      <Card>
+        <View style={styles.stationTagRow}>
+          <Chip tone={detail.status === 'PAUSED' || !detail.returnAllowed ? 'amber' : 'plain'}>
+            {formatStationStatusLabel(detail.status, detail.returnAllowed)}
+          </Chip>
+        </View>
+        <InfoRow label="관할 지자체" value={detail.tenantName ?? getTenantDisplayName(detail.tenantId)} />
+        <InfoRow label="대여 가능 수량" value={formatStationInventoryLabel(detail.inventory)} />
+        <InfoRow label="거치대 수" value={`${detail.rackCount}대`} />
+        <InfoRow label="운영시간" value={detail.operatingHours ?? '정보 없음'} />
+        <InfoRow label="휴무 안내" value={detail.closedDays ?? '정보 없음'} />
+      </Card>
+      <Card>
+        <TextLine kind="heading">포화도 · 마일리지</TextLine>
+        {/* TODO(prediction·mileage API 연동): API-PRD-01 포화도 및 API-MIL-07 마일리지 연동 시 표시 */}
+        <TextLine kind="muted">
+          포화도와 마일리지 적립 정보는 해당 서비스 연동 후 함께 표시돼요.
+        </TextLine>
+      </Card>
+      <Button title="대여소 검색" secondary onPress={() => open('search')} />
+    </Page>
+  );
+}
+
 export function StationDetail({ id }: { id?: string }) {
   const { stations, refresh } = useStationFeed();
+  const remoteTarget = decodeRemoteStationRouteId(id);
+  if (remoteTarget) {
+    return (
+      <RemoteStationDetailView
+        tenantId={remoteTarget.tenantId}
+        stationId={remoteTarget.stationId}
+      />
+    );
+  }
   const station = stations.find((item) => item.id === id);
   if (!station) return <Page title="대여소를 찾을 수 없어요"><Button title="검색" onPress={() => open('search')} /></Page>;
   const summary = mileageSummary(station, refresh);
@@ -432,4 +896,42 @@ const styles = StyleSheet.create({
   locationDismiss: { minHeight: 32, paddingHorizontal: 6, justifyContent: 'center' },
   locationSettingsText: { ...type.label, color: color.accent },
   rentAction: { marginBottom: 6, alignSelf: 'center', minWidth: 198, maxWidth: '100%', borderRadius: 15, boxShadow: '0 4px 16px rgba(18,46,40,.23)' },
+  tenantRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+  tenantPill: {
+    minHeight: 32,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: color.line,
+    backgroundColor: '#FFFFFFF5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tenantPillActive: { borderColor: color.accent, backgroundColor: color.soft },
+  tenantPillLabel: { ...type.caption, color: color.muted },
+  tenantPillLabelActive: { color: color.accent, fontWeight: '600' },
+  tenantStatusPill: {
+    minHeight: 32,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFFF5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  regionBanner: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    backgroundColor: '#FFFFFFF5',
+    borderWidth: 1,
+    borderColor: '#F0D89A',
+    borderRadius: 12,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+  },
+  regionBannerText: { ...type.caption, color: color.ink, flex: 1 },
+  loadingRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
 });

@@ -12,8 +12,8 @@ import { arrearsTotal, useCitizen, type Screen } from '@/features/citizen/sessio
 import { HomeButton, Page, TextLine } from '@/features/citizen/ui';
 
 const routes: Record<Screen, { title: string; component: React.ComponentType<{ id?: string; bike?: string; origin?: CardOrigin; resumePurchase?: boolean; returnBack?: boolean }>; public?: boolean }> = {
-  search: { title: '대여소 검색', component: Search },
-  station: { title: '대여소 상세', component: StationDetail },
+  search: { title: '대여소 검색', component: Search, public: true },
+  station: { title: '대여소 상세', component: StationDetail, public: true },
   policy: { title: '이용 안내', component: Policy },
   login: { title: '로그인', component: Login, public: true },
   signup: { title: '회원가입', component: SignUpRoute, public: true },
