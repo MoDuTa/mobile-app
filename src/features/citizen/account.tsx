@@ -368,6 +368,12 @@ export function Account() {
           {hasPassword ? (
             <Button title="비밀번호 변경" secondary onPress={() => open('change-password')} />
           ) : null}
+          {isApiMode ? (
+            <>
+              <Button title="휴대폰 번호 변경" secondary onPress={() => open('phone-change')} />
+              <Button title="복구 코드 재발급" secondary onPress={() => open('recovery-code-reissue')} />
+            </>
+          ) : null}
           <Button
             title={loggingOut ? '로그아웃 중...' : '로그아웃'}
             secondary

@@ -38,6 +38,8 @@ export const ACCOUNT_ERROR_MESSAGES: Record<string, string> = {
   ACC_REAUTH_PROOF_INVALID: '본인 확인이 만료됐어요. 다시 인증해 주세요.',
   ACC_WITHDRAWAL_RECEIPT_EXPIRED: '확인 기간이 지났어요. 탈퇴를 새로 신청해 주세요.',
   ACC_RESULT_UNCONFIRMED: '결과를 확인할 수 없어요. 다시 신청하지 말고 잠시 후 결과 조회만 다시 시도해 주세요.',
+  ACC_REPHONE_PROOF_INVALID: '인증이 만료됐어요. 다시 로그인해 주세요.',
+  ACC_KEY_CONFLICT: '같은 요청 번호에 다른 내용이 들어왔어요. 다시 시도해 주세요.',
   ACC_WITHDRAWAL_IN_PROGRESS: '탈퇴를 처리하고 있어요. 결과를 확인해 주세요.',
   ACC_RECENT_LOGIN_REQUIRED: '보안을 위해 다시 로그인한 뒤 진행해 주세요.',
   ACC_ACCOUNT_NOT_ACTIVE: '지금 계정 상태에서는 진행할 수 없어요.',

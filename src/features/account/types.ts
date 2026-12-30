@@ -407,3 +407,106 @@ export type WithdrawalResultResponse = {
   rejectCategory: WithdrawalRejectCategory | null;
   canResubmit: boolean;
 };
+
+// =========================================================================
+// Phase 4: Security Reauth · Phone Change · Rephone · Recovery · Reissue
+// =========================================================================
+
+/** API-ACC-80 인증 시작 (POST /api/account/phone-verifications) */
+export type SecurityPhoneVerificationPurpose = 'CHANGE' | 'RECOVERY';
+
+export type SecurityPhoneVerificationRequest = {
+  phone: string;
+  purpose: SecurityPhoneVerificationPurpose;
+  flowId: string;
+  bindingProof: string;
+};
+
+/** API-ACC-86 기존 수단 재인증 (POST /api/me/account/security-reauths) */
+export type SecurityReauthPurpose = 'CHANGE' | 'REISSUE';
+
+export type SecurityReauthRequest =
+  | { purpose: SecurityReauthPurpose; currentPassword: string; socialProof?: never }
+  | { purpose: SecurityReauthPurpose; socialProof: string; currentPassword?: never };
+
+export type SecurityReauthResponse = {
+  reauthProof: string;
+  expiresAt: string;
+};
+
+/** API-ACC-87 소셜 재인증 시작 (POST /api/account/security-social-authorizations) */
+export type SecuritySocialPurpose = 'CHANGE' | 'RECOVERY' | 'REISSUE';
+
+export type SecuritySocialAuthRequest = {
+  provider: SocialProviderCode;
+  purpose: SecuritySocialPurpose;
+  flowId: string;
+};
+
+export type SecuritySocialAuthResponse = {
+  authorizationId: string;
+  authorizationUrl: string;
+};
+
+/** API-ACC-88 소셜 재인증 완료 (POST /api/account/security-social-callbacks) */
+export type SecuritySocialCallbackRequest = {
+  authorizationId: string;
+  state: string;
+  code: string;
+};
+
+export type SecuritySocialCallbackResponse = {
+  socialProof: string;
+  expiresAt: string;
+};
+
+/** API-ACC-82 번호 변경 (POST /api/me/account/phone-changes) */
+export type PhoneChangeRequest = {
+  newPhone: string;
+  verificationId: string;
+  reauthProof: string;
+};
+
+export type PhoneChangeResponse = {
+  result: 'CHANGED' | 'UNCHANGED';
+  isMigrationLinked: boolean;
+};
+
+/** API-ACC-91 번호가 떼인 계정의 새 번호 등록 (POST /api/account/phone-registrations) */
+export type PhoneRegistrationRequest = {
+  rephoneProof: string;
+  newPhone: string;
+  verificationId: string;
+};
+
+export type PhoneRegistrationResponse = {
+  result: 'REGISTERED';
+  isMigrationLinked: boolean;
+};
+
+/** API-ACC-83 계정 복구 (POST /api/account/recoveries) */
+export type AccountRecoveryRequest = {
+  previousPhone: string;
+  newPhone: string;
+  verificationId: string;
+  socialProof?: string;
+  recoveryCode?: string;
+  currentPassword?: string;
+  newPassword?: string;
+};
+
+export type AccountRecoveryResponse = {
+  result: 'RECOVERED';
+  recoveryCode: string | null;
+  isMigrationLinked: boolean;
+};
+
+/** API-ACC-84 복구 코드 교체 (POST /api/me/account/recovery-codes) */
+export type RecoveryCodeReissueRequest = {
+  reauthProof: string;
+};
+
+export type RecoveryCodeReissueResponse = {
+  result: 'REISSUED';
+  recoveryCode: string | null;
+};

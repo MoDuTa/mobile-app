@@ -1,5 +1,7 @@
 import { apiRequest } from '@/lib/api/client';
 import type {
+  AccountRecoveryRequest,
+  AccountRecoveryResponse,
   ChangePasswordRequest,
   ChangePasswordResponse,
   CitizenLoginRequest,
@@ -18,6 +20,10 @@ import type {
   PasswordResetRequest,
   PasswordResetResponse,
   PhoneChallengeResponse,
+  PhoneChangeRequest,
+  PhoneChangeResponse,
+  PhoneRegistrationRequest,
+  PhoneRegistrationResponse,
   PhoneSignupCheckResponse,
   PhoneSignupRequest,
   PhoneSignupResponse,
@@ -26,6 +32,15 @@ import type {
   PhoneVerificationCheckRequest,
   PhoneVerificationCheckResponse,
   PolicyDocumentDetailResponse,
+  RecoveryCodeReissueRequest,
+  RecoveryCodeReissueResponse,
+  SecurityPhoneVerificationRequest,
+  SecurityReauthRequest,
+  SecurityReauthResponse,
+  SecuritySocialAuthRequest,
+  SecuritySocialAuthResponse,
+  SecuritySocialCallbackRequest,
+  SecuritySocialCallbackResponse,
   SignupPresentationRequest,
   SignupPresentationResponse,
   SocialAuthorizationResponse,
@@ -370,5 +385,121 @@ export function lookupWithdrawalResult(receipt: string): Promise<WithdrawalResul
   return apiRequest<WithdrawalResultResponse>('/account/withdrawal-results', {
     method: 'POST',
     body: { receipt },
+  });
+}
+
+// =========================================================================
+// Phase 4: Security Reauth · Phone Change · Rephone · Recovery · Reissue
+// =========================================================================
+
+/** API-ACC-80: 보안 목적 문자 인증 시작 (CHANGE · RECOVERY) */
+export function startSecurityPhoneVerification(
+  payload: SecurityPhoneVerificationRequest,
+): Promise<PhoneChallengeResponse> {
+  return apiRequest<PhoneChallengeResponse>('/account/phone-verifications', {
+    method: 'POST',
+    body: {
+      phone: normalizeDomesticPhoneDigits(payload.phone),
+      purpose: payload.purpose,
+      flowId: payload.flowId,
+      bindingProof: payload.bindingProof,
+    },
+  });
+}
+
+/** API-ACC-86: 기존 수단 재인증 (CHANGE · REISSUE) */
+export function reauthenticateSecurity(
+  payload: SecurityReauthRequest,
+): Promise<SecurityReauthResponse> {
+  return apiRequest<SecurityReauthResponse>('/me/account/security-reauths', {
+    method: 'POST',
+    auth: true,
+    body: payload,
+  });
+}
+
+/** API-ACC-87: 소셜 재인증 시작 (CHANGE · RECOVERY · REISSUE) */
+export function startSecuritySocialAuth(
+  payload: SecuritySocialAuthRequest,
+): Promise<SecuritySocialAuthResponse> {
+  return apiRequest<SecuritySocialAuthResponse>('/account/security-social-authorizations', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+/** API-ACC-88: 소셜 재인증 완료 */
+export function completeSecuritySocialCallback(
+  payload: SecuritySocialCallbackRequest,
+): Promise<SecuritySocialCallbackResponse> {
+  return apiRequest<SecuritySocialCallbackResponse>('/account/security-social-callbacks', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+/** API-ACC-82: 번호 변경 (Idempotency-Key 필수) */
+export function changePhoneNumber(
+  payload: PhoneChangeRequest,
+  idempotencyKey: string,
+): Promise<PhoneChangeResponse> {
+  return apiRequest<PhoneChangeResponse>('/me/account/phone-changes', {
+    method: 'POST',
+    auth: true,
+    idempotencyKey,
+    body: {
+      newPhone: normalizeDomesticPhoneDigits(payload.newPhone),
+      verificationId: payload.verificationId,
+      reauthProof: payload.reauthProof,
+    },
+  });
+}
+
+/** API-ACC-91: 번호가 떼인 계정의 새 번호 등록 */
+export function registerDetachedPhone(
+  payload: PhoneRegistrationRequest,
+): Promise<PhoneRegistrationResponse> {
+  return apiRequest<PhoneRegistrationResponse>('/account/phone-registrations', {
+    method: 'POST',
+    body: {
+      rephoneProof: payload.rephoneProof,
+      newPhone: normalizeDomesticPhoneDigits(payload.newPhone),
+      verificationId: payload.verificationId,
+    },
+  });
+}
+
+/** API-ACC-83: 계정 복구 (Idempotency-Key 필수) */
+export function recoverAccount(
+  payload: AccountRecoveryRequest,
+  idempotencyKey: string,
+): Promise<AccountRecoveryResponse> {
+  const body: Record<string, string> = {
+    previousPhone: normalizeDomesticPhoneDigits(payload.previousPhone),
+    newPhone: normalizeDomesticPhoneDigits(payload.newPhone),
+    verificationId: payload.verificationId,
+  };
+  if (payload.socialProof) body.socialProof = payload.socialProof;
+  if (payload.recoveryCode) body.recoveryCode = payload.recoveryCode.trim();
+  if (payload.currentPassword) body.currentPassword = payload.currentPassword;
+  if (payload.newPassword) body.newPassword = payload.newPassword;
+
+  return apiRequest<AccountRecoveryResponse>('/account/recoveries', {
+    method: 'POST',
+    idempotencyKey,
+    body,
+  });
+}
+
+/** API-ACC-84: 복구 코드 교체 (Idempotency-Key 필수) */
+export function reissueRecoveryCode(
+  payload: RecoveryCodeReissueRequest,
+  idempotencyKey: string,
+): Promise<RecoveryCodeReissueResponse> {
+  return apiRequest<RecoveryCodeReissueResponse>('/me/account/recovery-codes', {
+    method: 'POST',
+    auth: true,
+    idempotencyKey,
+    body: payload,
   });
 }

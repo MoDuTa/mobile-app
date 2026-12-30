@@ -12,7 +12,7 @@ import {
   submitPhoneSignup,
   verifyPhoneSignupChallenge,
 } from '@/features/account/api';
-import { setFirstLoginHandoff } from '@/features/account/handoff';
+import { setFirstLoginHandoff, setRephoneHandoff } from '@/features/account/handoff';
 import { MoSmsVerificationBlock } from '@/features/account/mo-sms-verification';
 import { PolicyConsentList } from '@/features/account/policy-consent-list';
 import {
@@ -487,8 +487,16 @@ export function AuthLogin({ onComplete, onSignUp, standalone = false }: { onComp
       try {
         const outcome = await performCitizenApiLogin(normalized, password, rememberMe);
         if (outcome.result === 'PHONE_REQUIRED') {
+          if (outcome.rephoneProof) {
+            setRephoneHandoff({
+              rephoneProof: outcome.rephoneProof,
+              rephoneProofExpiresAt: outcome.rephoneProofExpiresAt,
+            });
+            open('phone-registration');
+            return;
+          }
           setPhoneRequiredNotice(
-            '전화번호 재등록이 필요한 계정이에요. 새 전화번호 등록 절차(API-ACC-91)를 마친 뒤 다시 로그인해 주세요.',
+            '전화번호 재등록이 필요한 계정이에요. 다시 로그인해 새 전화번호를 등록해 주세요.',
           );
           return;
         }
@@ -559,8 +567,16 @@ export function AuthLogin({ onComplete, onSignUp, standalone = false }: { onComp
           return;
         }
         if (outcome.result === 'PHONE_REQUIRED') {
+          if (outcome.rephoneProof) {
+            setRephoneHandoff({
+              rephoneProof: outcome.rephoneProof,
+              rephoneProofExpiresAt: outcome.rephoneProofExpiresAt,
+            });
+            open('phone-registration');
+            return;
+          }
           setPhoneRequiredNotice(
-            '전화번호 재등록이 필요한 계정이에요. 새 전화번호 등록 절차(API-ACC-91)를 마친 뒤 다시 로그인해 주세요.',
+            '전화번호 재등록이 필요한 계정이에요. 다시 로그인해 새 전화번호를 등록해 주세요.',
           );
           return;
         }
@@ -733,14 +749,25 @@ export function AuthLogin({ onComplete, onSignUp, standalone = false }: { onComp
       </View>
 
       {apiEnabled ? (
-        <TouchableOpacity
-          activeOpacity={0.7}
-          accessibilityRole="button"
-          onPress={() => open('withdrawal-result')}
-          style={authStyles.textLinkButton}
-        >
-          <Copy style={authStyles.textLinkMuted}>회원 탈퇴 진행 결과 확인하기</Copy>
-        </TouchableOpacity>
+        <View style={authStyles.helpLinks}>
+          <TouchableOpacity
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            onPress={() => open('account-recovery')}
+            style={authStyles.textLinkButton}
+          >
+            <Copy style={authStyles.textLinkMuted}>계정 복구</Copy>
+          </TouchableOpacity>
+          <Copy style={authStyles.linkDot}>·</Copy>
+          <TouchableOpacity
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            onPress={() => open('withdrawal-result')}
+            style={authStyles.textLinkButton}
+          >
+            <Copy style={authStyles.textLinkMuted}>탈퇴 진행 결과 확인</Copy>
+          </TouchableOpacity>
+        </View>
       ) : null}
 
       {!apiEnabled ? (

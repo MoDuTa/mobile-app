@@ -14,6 +14,7 @@ export type SocialOAuthResult =
 export async function openSocialOAuthSession(
   authorizeUrl: string,
   expectedState?: string,
+  options?: { requireState?: boolean },
 ): Promise<SocialOAuthResult> {
   const redirectUrl = Linking.createURL('auth/callback');
   let result: WebBrowser.WebBrowserAuthSessionResult;
@@ -60,6 +61,13 @@ export async function openSocialOAuthSession(
       return {
         status: 'error',
         message: '소셜 인증 상태값이 일치하지 않아요. 처음부터 다시 진행해 주세요.',
+      };
+    }
+
+    if (options?.requireState && !state) {
+      return {
+        status: 'error',
+        message: '소셜 인증 상태값을 받지 못했어요. 처음부터 다시 진행해 주세요.',
       };
     }
 
