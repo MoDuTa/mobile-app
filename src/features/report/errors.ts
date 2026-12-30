@@ -110,13 +110,11 @@ export function getReportErrorMessage(
 
 /**
  * API-RPT-01 멱등 키 정책:
- * - 네트워크 오류·타임아웃·504·503 등 응답 유실 가능 오류는 같은 Idempotency-Key를 유지해 재확인한다.
- * - 입력/대상 오류 또는 미등록 자전거 거절(404 RPT_BIKE_NOT_REGISTERED) 등 확정된 거절 뒤
- *   사용자가 내용을 고쳐 다시 제출할 때는 새 Idempotency-Key를 발급해야 한다.
+ * - report 서비스가 확정 거절한 `RPT_` 오류일 때만 키를 버린다(사용자가 입력을 고치면 별도로 키가 초기화됨).
+ * - 401/429(Gateway 차단), 5xx, 네트워크 오류, 타임아웃, 응답 본문 잘림(`INVALID_RESPONSE_ENVELOPE`) 등
+ *   확정 거절이 아닌 경우에는 같은 Idempotency-Key를 유지해 중복 접수를 막는다.
  */
 export function shouldKeepIdempotencyKeyForRetry(error: unknown): boolean {
-  if (!isReportApiError(error)) return false;
-  if (error.isTimeout || error.isNetworkError) return true;
-  if (error.status === 503 || error.status === 504 || error.status >= 500) return true;
-  return false;
+  if (!isReportApiError(error)) return true;
+  return !error.code.startsWith('RPT_');
 }

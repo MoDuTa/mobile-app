@@ -24,17 +24,23 @@ const SLUG_TO_CODE: Record<TenantId, string> = {
   geochang: '010',
 };
 
-export const REPORT_TENANT_OPTIONS: readonly ReportTenantOption[] = tenants.map((item) => ({
-  code: SLUG_TO_CODE[item.id],
-  slug: item.id,
-  name: item.name,
-  serviceName: item.serviceName,
-}));
+/** 기본 다중 지자체 조회 대상(서울 001, 대전 002 — API-TNT-01 연동 전 활성 배포 지역 기준) */
+export const DEFAULT_QUERY_TENANT_CODES: readonly string[] = ['001', '002'];
+
+/**
+ * 지자체 번호는 등록 순서대로 부여되므로 API-TNT-01(GET /tenant/tenants?purpose=SELECT) 연동 전까지는
+ * 확정된 활성 지자체(001 서울, 002 대전)만 선택 목록에 노출한다.
+ */
+export const REPORT_TENANT_OPTIONS: readonly ReportTenantOption[] = tenants
+  .map((item) => ({
+    code: SLUG_TO_CODE[item.id],
+    slug: item.id,
+    name: item.name,
+    serviceName: item.serviceName,
+  }))
+  .filter((item) => DEFAULT_QUERY_TENANT_CODES.includes(item.code));
 
 export const DEFAULT_REPORT_TENANT_CODE = '001';
-
-/** 기본 다중 지자체 조회 대상(서울 001, 대전 002 우선 — tenant API 연동 전 활성 배포 지역 기준) */
-export const DEFAULT_QUERY_TENANT_CODES: readonly string[] = ['001', '002'];
 
 const SUBMITTED_TENANTS_STORAGE_KEY = 'moduta_report_submitted_tenants_v1';
 

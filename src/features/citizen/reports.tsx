@@ -129,9 +129,12 @@ async function resolveCurrentCoordinates(fallback?: { latitude: number; longitud
   longitude: number;
 } | null> {
   try {
-    const permission = await Location.getForegroundPermissionsAsync();
+    let permission = await Location.getForegroundPermissionsAsync();
+    if (!permission.granted && permission.canAskAgain) {
+      permission = await Location.requestForegroundPermissionsAsync();
+    }
     if (permission.granted) {
-      const last = await Location.getLastKnownPositionAsync();
+      const last = await Location.getLastKnownPositionAsync({ maxAge: 60_000 });
       if (last) {
         return { latitude: last.coords.latitude, longitude: last.coords.longitude };
       }
@@ -313,6 +316,7 @@ export function Report({ id }: { id?: string }) {
   const [nextCursorsByTenant, setNextCursorsByTenant] = useState<Record<string, string | null>>({});
   const [loadingList, setLoadingList] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [hasLoadedList, setHasLoadedList] = useState(false);
   const [listReloadSeq, setListReloadSeq] = useState(0);
 
   const submittingLock = useRef(false);
@@ -373,6 +377,7 @@ export function Report({ id }: { id?: string }) {
       setRemoteReports(res.items);
       setFailedTenants(res.failedTenants);
       setNextCursorsByTenant(res.nextCursorsByTenant);
+      setHasLoadedList(true);
     })().finally(() => {
       if (!active || listRequestSeqRef.current !== seq) return;
       setLoadingList(false);
@@ -383,6 +388,7 @@ export function Report({ id }: { id?: string }) {
   }, [isIndexScreen, isRemoteMode, isWithdrawing, statusFilter, typeFilter, auth.accessToken, listReloadSeq]);
 
   const reloadRemoteReports = () => {
+    setLoadingMore(false);
     setLoadingList(true);
     setListReloadSeq((seq) => seq + 1);
   };
@@ -393,6 +399,9 @@ export function Report({ id }: { id?: string }) {
     setLoadingMore(true);
     try {
       const tenantIds = mergeQueryTenantCodes(Object.keys(nextCursorsByTenant));
+      const queriedSet = new Set(
+        tenantIds.filter((tenantId) => nextCursorsByTenant[tenantId] !== null),
+      );
       const res = await listMyReportsAcrossTenants({
         tenantIds,
         accessToken: auth.accessToken,
@@ -409,7 +418,10 @@ export function Report({ id }: { id?: string }) {
         );
         return [...prev, ...appended].sort(compareReportNewestFirst);
       });
-      setFailedTenants(res.failedTenants);
+      setFailedTenants((prev) => [
+        ...prev.filter((fail) => !queriedSet.has(fail.tenantId)),
+        ...res.failedTenants,
+      ]);
       setNextCursorsByTenant(res.nextCursorsByTenant);
     } finally {
       if (listRequestSeqRef.current === seq) {
@@ -722,6 +734,8 @@ export function Report({ id }: { id?: string }) {
                         accessibilityRole="button"
                         accessibilityState={{ selected: active }}
                         onPress={() => {
+                          if (active) return;
+                          setLoadingMore(false);
                           setLoadingList(true);
                           setStatusFilter(opt.id);
                         }}
@@ -749,6 +763,8 @@ export function Report({ id }: { id?: string }) {
                         accessibilityRole="button"
                         accessibilityState={{ selected: active }}
                         onPress={() => {
+                          if (active) return;
+                          setLoadingMore(false);
                           setLoadingList(true);
                           setTypeFilter(opt.id);
                         }}
@@ -783,7 +799,7 @@ export function Report({ id }: { id?: string }) {
                   </Card>
                 ) : null}
 
-                {loadingList ? (
+                {loadingList || !hasLoadedList ? (
                   <Card>
                     <View style={reportStyles.loadingRow}>
                       <ActivityIndicator color={color.accent} />
@@ -829,12 +845,12 @@ export function Report({ id }: { id?: string }) {
                       />
                     ) : null}
                   </>
-                ) : (
+                ) : failedTenants.length === 0 ? (
                   <Empty
                     title="접수한 신고 내역이 없어요"
                     description="위 유형에서 신고를 접수하면 처리 상태와 담당자 답변을 여기에서 확인할 수 있어요."
                   />
-                )}
+                ) : null}
               </>
             ) : myLocalReports.length ? (
               myLocalReports.map((item) => {
@@ -933,8 +949,12 @@ export function Report({ id }: { id?: string }) {
     setError('');
 
     try {
-      // 실서버 API 연동 경로 (API-RPT-01)
-      if (isRemoteMode && auth.accessToken) {
+      // API 주소가 설정되어 있으면 체험 저장으로 폴백하지 않는다.
+      if (isReportApiConfigured()) {
+        if (!auth.accessToken) {
+          setError('로그인이 필요해요. 다시 로그인한 뒤 신고를 접수해 주세요.');
+          return;
+        }
         let targetTenantId = selectedTenantCode || DEFAULT_REPORT_TENANT_CODE;
         let payload: CreateReportRequest | null = null;
 
@@ -1057,9 +1077,11 @@ export function Report({ id }: { id?: string }) {
             return;
           }
         }
+        setError('이 신고 유형은 대여 API 연동 준비 중이에요. 잠시 후 다시 이용해 주세요.');
+        return;
       }
 
-      // API 미설정 또는 로컬 체험 대여 세션 폴백
+      // API 미설정(체험 모드) 폴백
       const report: DemoReport = {
         id: 'R-' + Date.now().toString(36).toUpperCase(),
         label: isFault && faultPartLabel ? `${label} (${faultPartLabel})` : label,
