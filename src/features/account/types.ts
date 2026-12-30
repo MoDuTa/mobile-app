@@ -144,6 +144,20 @@ export type SignupPresentationResponse = {
   documents: PolicyPresentationDocument[];
 };
 
+/** Policy API-POL-02 공개 문서 원문 (GET /api/policy/documents/{versionId}) */
+export type PolicyDocumentDetailResponse = {
+  versionId: string;
+  documentType: 'TERMS' | 'LOCAL';
+  tenantId: string | null;
+  tenantName: string | null;
+  status: 'PLANNED' | 'ACTIVE' | 'PAST' | 'CANCELLED';
+  effectiveAt: string;
+  summary: string | null;
+  body: string | null;
+  cancelledAt: string | null;
+  currentVersionId: string | null;
+};
+
 export type ConsentChoice = {
   versionId: string;
   itemCode: string;

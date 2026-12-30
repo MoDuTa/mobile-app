@@ -1,4 +1,4 @@
-import { isApiError } from '@/lib/api/errors';
+import { ApiError, isApiError } from '@/lib/api/errors';
 import {
   clearAuthSession,
   getMemoryAuthSession,
@@ -155,7 +155,11 @@ export async function performCitizenSocialApiLogin(
     return { result: 'CANCELLED' };
   }
   if (oauthResult.status === 'error') {
-    throw new Error(oauthResult.message);
+    throw new ApiError({
+      status: 0,
+      code: 'SOCIAL_OAUTH_ERROR',
+      message: oauthResult.message,
+    });
   }
 
   const callbackRes = await completeSocialLoginCallback({

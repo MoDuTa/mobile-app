@@ -25,6 +25,7 @@ import type {
   PhoneSignupVerifyResponse,
   PhoneVerificationCheckRequest,
   PhoneVerificationCheckResponse,
+  PolicyDocumentDetailResponse,
   SignupPresentationRequest,
   SignupPresentationResponse,
   SocialAuthorizationResponse,
@@ -102,6 +103,18 @@ export function issueSignupPresentation(
   return apiRequest<SignupPresentationResponse>('/policy/signup-presentations', {
     method: 'POST',
     body: payload,
+  });
+}
+
+/** Policy API-POL-02: 공개 약관·지자체 정책 원문 조회 */
+export function getPolicyDocument(documentPath: string): Promise<PolicyDocumentDetailResponse> {
+  const normalizedPath = documentPath.startsWith('/api/')
+    ? documentPath.slice(4)
+    : documentPath.startsWith('/')
+      ? documentPath
+      : `/${documentPath}`;
+  return apiRequest<PolicyDocumentDetailResponse>(normalizedPath, {
+    method: 'GET',
   });
 }
 
