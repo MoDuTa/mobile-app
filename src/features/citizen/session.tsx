@@ -1,6 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type Context as ReactContext, type ReactNode } from 'react';
+import { getMyAccount } from '@/features/account/api';
+import { performCitizenApiLogout, type CitizenApiLogoutOutcome } from '@/features/account/session-adapter';
+import type { MyAccountResponse } from '@/features/account/types';
+import { isApiConfigured } from '@/lib/api/config';
+import { isApiError } from '@/lib/api/errors';
+import { getAuthGeneration, getMemoryAuthSession, loadAuthSession, subscribeAuthSession, type SessionType } from '@/lib/api/token-store';
 import { productFor, type Product } from './city-passes';
 import { bikeTenant, isDemoBike } from './data';
 import { demoOveragePolicy, overageFee, payEnabled, paymentTenant, payTermsVersion, type ConfirmedCard, type Debt, type PayCard, type Payment } from './pay-model';
@@ -104,6 +110,13 @@ export function emptyWorkspace(): MemberWorkspace {
 export type Demo = MemberWorkspace & {
   mapStationId: string;
   mapFocusRequest?: { stationId: string; seq: number };
+  authMode: 'api' | 'demo';
+  sessionType?: SessionType;
+  myAccount?: MyAccountResponse;
+  /** Tracks which member's workspace is already loaded in the current session so failed profile refreshes don't resurrect old saved state. */
+  loadedMemberId?: string;
+  profileUnavailable?: boolean;
+  logoutNotice?: string;
   member: boolean; consent: boolean; rememberMe: boolean;
   profile?: MemberProfile;
   registeredAccounts: RegisteredAccount[];
@@ -112,11 +125,17 @@ export type Demo = MemberWorkspace & {
 };
 const initial: Demo = {
   ...emptyWorkspace(),
-  mapStationId: 'seoul-gwanghwamun', member: false, consent: false, rememberMe: false,
+  mapStationId: 'seoul-gwanghwamun', authMode: 'demo', member: false, consent: false, rememberMe: false,
   profile: undefined, registeredAccounts: [], socialAccounts: {}, memberData: {},
 };
 const key = 'moduta-citizen-demo-v1';
-export type Session = { state: Demo; ready: boolean; change: (action: (value: Demo) => Demo) => void };
+export type Session = {
+  state: Demo;
+  ready: boolean;
+  change: (action: (value: Demo) => Demo) => void;
+  refreshMyAccount: () => Promise<boolean>;
+  signOutApi: () => Promise<CitizenApiLogoutOutcome>;
+};
 const citizenContextHost = globalThis as typeof globalThis & { __modutaCitizenContext?: ReactContext<Session | null> };
 const Context = (citizenContextHost.__modutaCitizenContext ??= createContext<Session | null>(null));
 
@@ -191,10 +210,77 @@ function hasWorkspaceActivity(raw: Partial<MemberWorkspace> | undefined, legacyA
   );
 }
 
+function mergeById<T extends { id: string }>(primary: readonly T[], secondary: readonly T[]): T[] {
+  const seen = new Set(primary.map((item) => item.id));
+  return [...primary, ...secondary.filter((item) => !seen.has(item.id))];
+}
+
+function mergeWorkspaceActivity(active: MemberWorkspace, saved: MemberWorkspace): MemberWorkspace {
+  return {
+    startingMileage: active.startingMileage,
+    balance: active.balance !== active.startingMileage ? active.balance : saved.balance,
+    cards: mergeById(active.cards, saved.cards),
+    defaultCardId: active.defaultCardId ?? saved.defaultCardId,
+    debts: mergeById(active.debts, saved.debts),
+    passes: mergeById(active.passes, saved.passes),
+    payments: mergeById(active.payments, saved.payments),
+    unlock: active.unlock ?? saved.unlock,
+    ride: active.ride ?? saved.ride,
+    trips: mergeById(active.trips, saved.trips),
+    reports: mergeById(active.reports, saved.reports),
+  };
+}
+
 function snapshotActiveMemberData(state: Demo): Record<string, MemberWorkspace> {
   if (!state.member) return state.memberData;
-  const memberId = (state.profile ?? demoProfile).id;
+  const memberId = state.profile?.id ?? state.loadedMemberId ?? demoProfile.id;
   return { ...state.memberData, [memberId]: extractWorkspace(state) };
+}
+
+export function profileFromMyAccount(account: MyAccountResponse): MemberProfile {
+  const linkedProviders: ('kakao' | 'naver')[] = [];
+  if (account.loginMethods.isKakaoLinked) linkedProviders.push('kakao');
+  if (account.loginMethods.isNaverLinked) linkedProviders.push('naver');
+  const parsedJoinedAt = Date.parse(account.joinedAt);
+  return {
+    id: account.userId,
+    loginId: account.loginId,
+    name: account.name,
+    phone: normalizePhone(account.phone),
+    provider: 'phone',
+    linkedProviders,
+    appNotificationEnabled: true,
+    createdAt: Number.isNaN(parsedJoinedAt) ? Date.now() : parsedJoinedAt,
+  };
+}
+
+export function signInApiMember(
+  state: Demo,
+  params: {
+    sessionType: SessionType;
+    rememberMe: boolean;
+    account: MyAccountResponse | null;
+    profileUnavailable?: boolean;
+  },
+): Demo {
+  const savedMemberData = snapshotActiveMemberData(state);
+  const profile = params.account ? profileFromMyAccount(params.account) : undefined;
+  const nextWorkspace = profile ? (savedMemberData[profile.id] ?? emptyWorkspace()) : emptyWorkspace();
+  const nextState: Demo = {
+    ...applyWorkspace(state, nextWorkspace),
+    authMode: 'api',
+    sessionType: params.sessionType,
+    myAccount: params.account ?? undefined,
+    loadedMemberId: profile?.id,
+    profileUnavailable: Boolean(params.profileUnavailable),
+    logoutNotice: undefined,
+    member: true,
+    consent: true,
+    rememberMe: params.rememberMe,
+    profile,
+    memberData: profile ? { ...savedMemberData, [profile.id]: nextWorkspace } : savedMemberData,
+  };
+  return settle(nextState, Date.now());
 }
 
 export function signInMember(
@@ -207,6 +293,12 @@ export function signInMember(
   const nextWorkspace = savedMemberData[profile.id] ?? emptyWorkspace();
   const nextState: Demo = {
     ...applyWorkspace(state, nextWorkspace),
+    authMode: 'demo',
+    sessionType: undefined,
+    myAccount: undefined,
+    loadedMemberId: profile.id,
+    profileUnavailable: false,
+    logoutNotice: undefined,
     member: true,
     consent: true,
     rememberMe,
@@ -322,10 +414,16 @@ export function resetAccountPassword(state: Demo, phone: string, name: string, n
   };
 }
 
-export function signOutMember(state: Demo): Demo {
+export function signOutMember(state: Demo, logoutNotice?: string): Demo {
   const savedMemberData = snapshotActiveMemberData(state);
   return {
     ...applyWorkspace(state, emptyWorkspace()),
+    authMode: 'demo',
+    sessionType: undefined,
+    myAccount: undefined,
+    loadedMemberId: undefined,
+    profileUnavailable: false,
+    logoutNotice,
     member: false,
     consent: false,
     rememberMe: false,
@@ -370,6 +468,99 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
     setState(action);
   }, []);
 
+  const refreshMyAccount = useCallback(async (): Promise<boolean> => {
+    if (!isApiConfigured()) return false;
+    const requestGen = getAuthGeneration();
+    try {
+      const account = await getMyAccount();
+      if (getAuthGeneration() !== requestGen) return false;
+      const latestSession = getMemoryAuthSession();
+      setState((prev) => {
+        if (!prev.member || prev.authMode !== 'api' || getAuthGeneration() !== requestGen) {
+          return prev;
+        }
+        const nextProfile = profileFromMyAccount(account);
+        const needsWorkspaceHydration = prev.loadedMemberId !== nextProfile.id;
+        const savedWorkspace = prev.memberData[nextProfile.id];
+        let withWorkspace = prev;
+        if (needsWorkspaceHydration) {
+          if (!hasWorkspaceActivity(prev)) {
+            const target = savedWorkspace ?? emptyWorkspace();
+            withWorkspace = settle(
+              {
+                ...applyWorkspace(prev, target),
+                memberData: { ...prev.memberData, [nextProfile.id]: target },
+              },
+              Date.now(),
+            );
+          } else if (savedWorkspace) {
+            const merged = mergeWorkspaceActivity(extractWorkspace(prev), savedWorkspace);
+            withWorkspace = settle(
+              {
+                ...applyWorkspace(prev, merged),
+                memberData: { ...prev.memberData, [nextProfile.id]: merged },
+              },
+              Date.now(),
+            );
+          }
+        }
+        return {
+          ...withWorkspace,
+          sessionType: latestSession?.sessionType ?? withWorkspace.sessionType,
+          profile: nextProfile,
+          myAccount: account,
+          loadedMemberId: nextProfile.id,
+          profileUnavailable: false,
+        };
+      });
+      return true;
+    } catch (error) {
+      if (getAuthGeneration() !== requestGen) return false;
+      if (
+        isApiError(error) &&
+        (error.status === 503 || error.status === 403 || error.status === 504 || error.isNetworkError || error.isTimeout)
+      ) {
+        // Per API-ACC-21: never display stale member profile when account info cannot be fetched.
+        const latestSession = getMemoryAuthSession();
+        setState((prev) => {
+          if (!prev.member || prev.authMode !== 'api' || getAuthGeneration() !== requestGen) {
+            return prev;
+          }
+          return {
+            ...prev,
+            sessionType: latestSession?.sessionType ?? prev.sessionType,
+            loadedMemberId: prev.loadedMemberId ?? prev.profile?.id,
+            profile: undefined,
+            myAccount: undefined,
+            profileUnavailable: true,
+          };
+        });
+      }
+      return false;
+    }
+  }, []);
+
+  const signOutApi = useCallback(async (): Promise<CitizenApiLogoutOutcome> => {
+    const outcome = await performCitizenApiLogout();
+    hasUserMutated.current = true;
+    setState((prev) => signOutMember(prev, outcome.notice));
+    return outcome;
+  }, []);
+
+  useEffect(() => {
+    return subscribeAuthSession((session) => {
+      if (session === null) {
+        setState((prev) =>
+          prev.authMode === 'api' && prev.member
+            ? signOutMember(prev, '로그인이 만료됐거나 다른 기기에서 로그인했어요. 다시 로그인해 주세요.')
+            : prev,
+        );
+        return;
+      }
+      setState((prev) => (prev.authMode === 'api' ? { ...prev, sessionType: session.sessionType } : prev));
+    });
+  }, []);
+
   useEffect(() => {
     let active = true;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -391,8 +582,29 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
 
       if (!active || hasUserMutated.current) return;
       if (saved === null) {
-        setStorageStatus('restored');
-        setReady(true);
+        let shouldHydrateProfile = false;
+        if (isApiConfigured()) {
+          const storedSession = await loadAuthSession();
+          if (storedSession && active && !hasUserMutated.current) {
+            const isRestricted = storedSession.sessionType === 'PROCESSING_RESTRICTED';
+            setState(
+              signInApiMember(initial, {
+                sessionType: storedSession.sessionType,
+                rememberMe: storedSession.isAutoLogin,
+                account: null,
+                profileUnavailable: isRestricted,
+              }),
+            );
+            shouldHydrateProfile = !isRestricted;
+          }
+        }
+        if (active) {
+          setStorageStatus('restored');
+          setReady(true);
+          if (shouldHydrateProfile) {
+            void refreshMyAccount();
+          }
+        }
         return;
       }
 
@@ -442,8 +654,27 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
           profile: activeProfile,
         };
         if (!active || hasUserMutated.current) return;
-        setState(activeProfile ? settle(restoredState, Date.now()) : restoredState);
+        let nextRestored = activeProfile ? settle(restoredState, Date.now()) : restoredState;
+        let shouldHydrateProfile = false;
+        if (isApiConfigured()) {
+          const storedSession = await loadAuthSession();
+          if (storedSession && active && !hasUserMutated.current) {
+            const isRestricted = storedSession.sessionType === 'PROCESSING_RESTRICTED';
+            nextRestored = signInApiMember(nextRestored, {
+              sessionType: storedSession.sessionType,
+              rememberMe: storedSession.isAutoLogin,
+              account: null,
+              profileUnavailable: isRestricted,
+            });
+            shouldHydrateProfile = !isRestricted;
+          }
+        }
+        if (!active || hasUserMutated.current) return;
+        setState(nextRestored);
         setStorageStatus('restored');
+        if (shouldHydrateProfile) {
+          void refreshMyAccount();
+        }
       } catch {
         // Keep unreadable raw storage untouched instead of overwriting it with empty defaults.
         setStorageStatus('failed');
@@ -457,16 +688,25 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
       active = false;
       if (retryTimer) clearTimeout(retryTimer);
     };
-  }, []);
+  }, [refreshMyAccount]);
 
   useEffect(() => {
     if (!ready || storageStatus !== 'restored') return;
-    const member = state.member && state.rememberMe;
+    const member = state.member && state.rememberMe && state.authMode === 'demo';
     const memberData = snapshotActiveMemberData(state);
-    const { mapFocusRequest: _ignored, ...persistable } = state;
+    const {
+      mapFocusRequest: _ignored,
+      myAccount: _ignoredAccount,
+      loadedMemberId: _ignoredLoadedMemberId,
+      profileUnavailable: _ignoredUnavailable,
+      logoutNotice: _ignoredNotice,
+      sessionType: _ignoredSessionType,
+      ...persistable
+    } = state;
     const saved = {
       ...persistable,
       ...(member ? {} : emptyWorkspace()),
+      authMode: 'demo' as const,
       member,
       consent: member && state.consent,
       rememberMe: member,
@@ -492,7 +732,7 @@ export function CitizenProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [ready, state]);
 
-  return <Context.Provider value={{ state, ready, change }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ state, ready, change, refreshMyAccount, signOutApi }}>{children}</Context.Provider>;
 }
 
 export function useClock(active = true) {
