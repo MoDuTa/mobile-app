@@ -25,3 +25,24 @@ export function consumeFirstLoginHandoff(): FirstLoginHandoff | null {
   pendingHandoff = null;
   return value;
 }
+
+export type RephoneHandoff = {
+  rephoneProof: string;
+  rephoneProofExpiresAt: string | null;
+};
+
+let pendingRephoneHandoff: RephoneHandoff | null = null;
+
+/**
+ * Stores sensitive `rephoneProof` in memory when `API-ACC-06` or `API-ACC-08`
+ * returns `PHONE_REQUIRED`, so proofs are never placed in navigation URL params.
+ */
+export function setRephoneHandoff(handoff: RephoneHandoff): void {
+  pendingRephoneHandoff = handoff;
+}
+
+export function consumeRephoneHandoff(): RephoneHandoff | null {
+  const value = pendingRephoneHandoff;
+  pendingRephoneHandoff = null;
+  return value;
+}

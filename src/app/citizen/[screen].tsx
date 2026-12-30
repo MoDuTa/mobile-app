@@ -1,4 +1,10 @@
 import { Redirect, Stack, router, useLocalSearchParams } from 'expo-router';
+import {
+  AccountRecoveryScreen,
+  PhoneChangeScreen,
+  PhoneRegistrationScreen,
+  RecoveryCodeReissueScreen,
+} from '@/features/account/security-recovery';
 import { WithdrawalResultScreen, WithdrawalScreen } from '@/features/account/withdrawal';
 import { Account, AuthLogin, ChangePassword, FindLoginId, Mileage, Records, ResetPassword, SignUp } from '@/features/citizen/account';
 import { Arrears, Catalog, Checkout, OwnedPasses, PaymentResult, ProductPage } from '@/features/citizen/commerce';
@@ -22,6 +28,10 @@ const routes: Record<Screen, { title: string; component: React.ComponentType<{ i
   'find-id': { title: '아이디 찾기', component: FindLoginId, public: true },
   'reset-password': { title: '비밀번호 재설정', component: ResetPassword, public: true },
   'change-password': { title: '비밀번호 변경', component: ChangePassword },
+  'phone-change': { title: '휴대폰 번호 변경', component: PhoneChangeScreen },
+  'phone-registration': { title: '새 휴대폰 번호 등록', component: PhoneRegistrationScreen, public: true },
+  'account-recovery': { title: '계정 복구', component: AccountRecoveryScreen, public: true },
+  'recovery-code-reissue': { title: '복구 코드 재발급', component: RecoveryCodeReissueScreen },
   withdrawal: { title: '회원 탈퇴', component: WithdrawalScreen },
   'withdrawal-result': { title: '탈퇴 결과 조회', component: WithdrawalResultScreen, public: true },
   terms: { title: '이용 안내', component: Login, public: true },
