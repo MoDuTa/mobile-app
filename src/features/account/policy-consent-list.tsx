@@ -90,16 +90,7 @@ export function PolicyConsentList({ flowType, flowId, onSubmissionChange }: Prop
     setReloadSeq((prev) => prev + 1);
   }
 
-  async function toggleDetail(k: string, doc: PolicyPresentationDocument) {
-    if (expandedKey === k) {
-      setExpandedKey(null);
-      return;
-    }
-    setExpandedKey(k);
-    const existing = docBodies[doc.versionId];
-    if (existing && (existing.status === 'loading' || existing.status === 'loaded')) {
-      return;
-    }
+  async function fetchDocumentBody(doc: PolicyPresentationDocument) {
     setDocBodies((prev) => ({ ...prev, [doc.versionId]: { status: 'loading' } }));
     try {
       const detail = await getPolicyDocument(doc.documentPath);
@@ -113,6 +104,19 @@ export function PolicyConsentList({ flowType, flowId, onSubmissionChange }: Prop
         },
       }));
     }
+  }
+
+  async function toggleDetail(k: string, doc: PolicyPresentationDocument) {
+    if (expandedKey === k) {
+      setExpandedKey(null);
+      return;
+    }
+    setExpandedKey(k);
+    const existing = docBodies[doc.versionId];
+    if (existing && (existing.status === 'loading' || existing.status === 'loaded')) {
+      return;
+    }
+    await fetchDocumentBody(doc);
   }
 
   useEffect(() => {
@@ -247,13 +251,7 @@ export function PolicyConsentList({ flowType, flowId, onSubmissionChange }: Prop
                       <Button
                         title="원문 다시 불러오기"
                         secondary
-                        onPress={() => {
-                          setDocBodies((prev) => {
-                            const { [doc.versionId]: _drop, ...rest } = prev;
-                            return rest;
-                          });
-                          void toggleDetail(k, doc);
-                        }}
+                        onPress={() => { void fetchDocumentBody(doc); }}
                       />
                     </View>
                   ) : bodyState?.status === 'loaded' ? (
