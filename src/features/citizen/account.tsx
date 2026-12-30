@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, Switch, View } from 'react-native';
 import { AuthLogin, ChangePassword, FindLoginId, providerLabels, ResetPassword, SignUp } from './auth';
 import { cityServiceFor } from './city-passes';
@@ -11,10 +11,25 @@ import { Button, Card, Chip, color, Copy, Empty, Icon, InfoRow, MenuRow, Page, T
 export { AuthLogin, AuthLogin as DemoLogin, ChangePassword, FindLoginId, ResetPassword, SignUp };
 
 export function ProfileHome() {
-  const { state } = useCitizen();
+  const { state, refreshMyAccount } = useCitizen();
+  const [reloading, setReloading] = useState(false);
   const card = state.member ? selectedCard(state) : undefined;
   const due = arrearsTotal(state);
-  const profile = state.member ? (state.profile ?? demoProfile) : undefined;
+  const isApiMode = state.authMode === 'api';
+  const profile = state.member
+    ? (isApiMode ? state.profile : (state.profile ?? demoProfile))
+    : undefined;
+  const isRestricted = state.sessionType === 'PROCESSING_RESTRICTED';
+
+  async function retryProfile() {
+    setReloading(true);
+    try {
+      await refreshMyAccount();
+    } finally {
+      setReloading(false);
+    }
+  }
+
   return (
     <Page title="내 정보" tab>
       <View style={profileStyles.accountPanel}>
@@ -31,6 +46,11 @@ export function ProfileHome() {
                 </View>
                 <TextLine kind="muted">{profile.loginId ? `@${profile.loginId} · ${profile.phone}` : profile.phone}</TextLine>
               </>
+            ) : state.member && state.profileUnavailable ? (
+              <>
+                <TextLine kind="heading">회원 정보를 불러오지 못했어요</TextLine>
+                <TextLine kind="muted">잠시 후 다시 조회해 주세요.</TextLine>
+              </>
             ) : (
               <>
                 <TextLine kind="heading">로그인이 필요해요</TextLine>
@@ -39,7 +59,14 @@ export function ProfileHome() {
             )}
           </View>
         </View>
-        {!profile ? (
+        {state.member && state.profileUnavailable ? (
+          <Button
+            title={reloading ? '조회 중...' : '내 정보 다시 조회'}
+            secondary
+            disabled={reloading}
+            onPress={() => { void retryProfile(); }}
+          />
+        ) : !profile ? (
           <View style={profileStyles.authActions}>
             <View style={profileStyles.authActionHalf}>
               <Button title="로그인" onPress={() => open('login')} />
@@ -50,6 +77,12 @@ export function ProfileHome() {
           </View>
         ) : null}
       </View>
+      {isRestricted ? (
+        <Card>
+          <Chip tone="amber">탈퇴 처리 중 제한 세션</Chip>
+          <TextLine kind="muted">진행 중인 반납, 미납 요금 납부, 로그아웃만 이용할 수 있어요.</TextLine>
+        </Card>
+      ) : null}
       {state.ride ? <MenuRow variant="card" title="이용 중인 자전거" icon="bike" onPress={() => open('ride')} /> : null}
       <View style={profileStyles.section}>
         <Copy accessibilityRole="header" style={profileStyles.sectionTitle}>이용 및 결제</Copy>
@@ -110,19 +143,61 @@ export function Mileage() {
 }
 
 export function Account() {
-  const { state, change } = useCitizen();
+  const { state, change, refreshMyAccount, signOutApi } = useCitizen();
   const [confirm, setConfirm] = useState(false);
-  const profile = state.profile ?? demoProfile;
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  const isApiMode = state.authMode === 'api';
+  const profile = isApiMode ? state.profile : (state.profile ?? demoProfile);
   const blocked = !!state.ride || arrearsTotal(state) > 0 || state.payments.some((item) => item.status === 'pending' || item.status === 'approving' || (item.status === 'paid' && item.fulfillAt && !item.fulfilled));
-  const notificationEnabled = profile.appNotificationEnabled;
-  const kakaoLinked = profile.linkedProviders.includes('kakao') || profile.provider === 'kakao';
-  const naverLinked = profile.linkedProviders.includes('naver') || profile.provider === 'naver';
-  const kakaoTakenByOther = Boolean(state.socialAccounts.kakao && state.socialAccounts.kakao.id !== profile.id);
-  const naverTakenByOther = Boolean(state.socialAccounts.naver && state.socialAccounts.naver.id !== profile.id);
-  const hasPassword = profile.provider === 'phone' || Boolean(profile.loginId && profile.provider !== 'demo');
+  const notificationEnabled = profile?.appNotificationEnabled ?? true;
+  const kakaoLinked = isApiMode
+    ? Boolean(state.myAccount?.loginMethods.isKakaoLinked)
+    : Boolean(profile && (profile.linkedProviders.includes('kakao') || profile.provider === 'kakao'));
+  const naverLinked = isApiMode
+    ? Boolean(state.myAccount?.loginMethods.isNaverLinked)
+    : Boolean(profile && (profile.linkedProviders.includes('naver') || profile.provider === 'naver'));
+  const kakaoTakenByOther = !isApiMode && Boolean(profile && state.socialAccounts.kakao && state.socialAccounts.kakao.id !== profile.id);
+  const naverTakenByOther = !isApiMode && Boolean(profile && state.socialAccounts.naver && state.socialAccounts.naver.id !== profile.id);
+  const hasPassword = isApiMode
+    ? Boolean(state.myAccount?.loginMethods.hasPassword ?? true)
+    : Boolean(profile && (profile.provider === 'phone' || (profile.loginId && profile.provider !== 'demo')));
+  const joinedDateLabel = state.myAccount?.joinedAt
+    ? new Date(state.myAccount.joinedAt).toLocaleDateString('ko-KR')
+    : undefined;
+
+  useEffect(() => {
+    if (!isApiMode || !state.member) return;
+    void refreshMyAccount();
+  }, [isApiMode, state.member, refreshMyAccount]);
+
+  async function handleLogout() {
+    if (isApiMode) {
+      setLoggingOut(true);
+      try {
+        await signOutApi();
+        router.dismissTo({ pathname: '/citizen/[screen]', params: { screen: 'login' } });
+      } finally {
+        setLoggingOut(false);
+      }
+      return;
+    }
+    change((value) => signOutMember(value));
+    router.dismissTo('/');
+  }
+
+  async function handleRetryProfile() {
+    setReloading(true);
+    try {
+      await refreshMyAccount();
+    } finally {
+      setReloading(false);
+    }
+  }
 
   function toggleNotification(next: boolean) {
     change((value) => {
+      if (value.authMode === 'api' && !value.profile) return value;
       const current = value.profile ?? demoProfile;
       const updated = { ...current, appNotificationEnabled: next };
       return {
@@ -140,67 +215,103 @@ export function Account() {
 
   return (
     <Page title="계정 설정">
-      <Card>
-        <TextLine kind="heading">내 계정</TextLine>
-        <InfoRow label="이름" value={profile.name} />
-        {profile.loginId ? <InfoRow label="아이디" value={profile.loginId} /> : null}
-        <InfoRow label="휴대폰 번호" value={profile.phone} />
-        <InfoRow label="로그인 방식" value={providerLabels[profile.provider]} />
-        {hasPassword ? (
-          <Button title="비밀번호 변경" secondary onPress={() => open('change-password')} />
-        ) : null}
-        <Button
-          title="로그아웃"
-          secondary
-          onPress={() => {
-            change((value) => signOutMember(value));
-            router.dismissTo('/');
-          }}
-        />
-      </Card>
-      <Card>
-        <TextLine kind="heading">간편 로그인 연결</TextLine>
-        <InfoRow label="카카오" value={kakaoLinked ? '연결됨' : kakaoTakenByOther ? '다른 계정에 연결됨' : '미연결'} />
-        {!kakaoLinked ? (
+      {isApiMode && state.profileUnavailable ? (
+        <Card>
+          <Chip tone="amber">조회 일시 불가</Chip>
+          <TextLine kind="heading">내 계정 정보를 불러오지 못했어요</TextLine>
+          <TextLine kind="muted">일시적인 오류로 계정 정보를 표시할 수 없어요. 잠시 후 다시 시도해 주세요.</TextLine>
           <Button
-            title="카카오 계정 연결하기"
+            title={reloading ? '조회 중...' : '다시 조회'}
             secondary
-            disabled={kakaoTakenByOther}
-            onPress={() => change((value) => linkSocialToCurrentMember(value, 'kakao'))}
+            disabled={reloading}
+            onPress={() => { void handleRetryProfile(); }}
           />
-        ) : null}
-        <InfoRow label="네이버" value={naverLinked ? '연결됨' : naverTakenByOther ? '다른 계정에 연결됨' : '미연결'} />
-        {!naverLinked ? (
           <Button
-            title="네이버 계정 연결하기"
+            title={loggingOut ? '로그아웃 중...' : '로그아웃'}
             secondary
-            disabled={naverTakenByOther}
-            onPress={() => change((value) => linkSocialToCurrentMember(value, 'naver'))}
+            disabled={loggingOut}
+            onPress={() => { void handleLogout(); }}
           />
-        ) : null}
-      </Card>
-      <Card>
-        <View style={accountStyles.toggleRow}>
-          <View style={accountStyles.toggleCopy}>
-            <TextLine kind="heading">앱 알림 수신 설정</TextLine>
-            <TextLine kind="muted">대여·반납·결제·신고 답변 등 서비스 푸시 알림을 받아볼 수 있어요.</TextLine>
+        </Card>
+      ) : (
+        <Card>
+          <TextLine kind="heading">내 계정</TextLine>
+          {profile ? (
+            <>
+              <InfoRow label="이름" value={profile.name} />
+              {profile.loginId ? <InfoRow label="아이디" value={profile.loginId} /> : null}
+              <InfoRow label="휴대폰 번호" value={profile.phone} />
+              {joinedDateLabel ? <InfoRow label="가입일" value={joinedDateLabel} /> : null}
+              <InfoRow label="로그인 방식" value={providerLabels[profile.provider]} />
+            </>
+          ) : null}
+          {hasPassword ? (
+            <Button title="비밀번호 변경" secondary onPress={() => open('change-password')} />
+          ) : null}
+          <Button
+            title={loggingOut ? '로그아웃 중...' : '로그아웃'}
+            secondary
+            disabled={loggingOut}
+            onPress={() => { void handleLogout(); }}
+          />
+        </Card>
+      )}
+      {!(isApiMode && state.profileUnavailable) ? (
+        <Card>
+          <TextLine kind="heading">간편 로그인 연결</TextLine>
+          <InfoRow label="카카오" value={kakaoLinked ? '연결됨' : kakaoTakenByOther ? '다른 계정에 연결됨' : '미연결'} />
+          {!kakaoLinked && !isApiMode ? (
+            <Button
+              title="카카오 계정 연결하기"
+              secondary
+              disabled={kakaoTakenByOther}
+              onPress={() => change((value) => linkSocialToCurrentMember(value, 'kakao'))}
+            />
+          ) : null}
+          <InfoRow label="네이버" value={naverLinked ? '연결됨' : naverTakenByOther ? '다른 계정에 연결됨' : '미연결'} />
+          {!naverLinked && !isApiMode ? (
+            <Button
+              title="네이버 계정 연결하기"
+              secondary
+              disabled={naverTakenByOther}
+              onPress={() => change((value) => linkSocialToCurrentMember(value, 'naver'))}
+            />
+          ) : null}
+          {isApiMode ? (
+            <TextLine kind="muted">소셜 계정 연결·해제(API-ACC-22·23·95)는 다음 단계에서 연동돼요.</TextLine>
+          ) : null}
+        </Card>
+      ) : null}
+      {!(isApiMode && state.profileUnavailable) ? (
+        <Card>
+          <View style={accountStyles.toggleRow}>
+            <View style={accountStyles.toggleCopy}>
+              <TextLine kind="heading">앱 알림 수신 설정</TextLine>
+              <TextLine kind="muted">대여·반납·결제·신고 답변 등 서비스 푸시 알림을 받아볼 수 있어요.</TextLine>
+            </View>
+            <Switch
+              accessibilityLabel="앱 알림 수신 설정"
+              value={notificationEnabled}
+              onValueChange={toggleNotification}
+              trackColor={{ false: color.line, true: color.accent }}
+            />
           </View>
-          <Switch
-            accessibilityLabel="앱 알림 수신 설정"
-            value={notificationEnabled}
-            onValueChange={toggleNotification}
-            trackColor={{ false: color.line, true: color.accent }}
-          />
-        </View>
-      </Card>
+        </Card>
+      ) : null}
       <Card>
         <TextLine kind="heading">회원 탈퇴 및 정보 삭제</TextLine>
-        <TextLine kind="muted">{blocked ? '진행 중인 이용, 결제 또는 미납이 있으면 계정 정보를 삭제할 수 없어요.' : '현재 로그인한 계정의 이용 기록, 이용권, 포인트를 이 기기에서 삭제합니다.'}</TextLine>
-        <Button title={confirm ? '삭제 확인' : '현재 계정 및 정보 삭제'} disabled={blocked} danger={confirm} secondary={!confirm} onPress={() => {
-          if (!confirm) { setConfirm(true); return; }
-          change((value) => deleteCurrentMember(value));
-          router.dismissTo('/');
-        }} />
+        {isApiMode ? (
+          <TextLine kind="muted">실서버 회원 탈퇴(API-ACC-76·24·25·26·15)는 3단계에서 연동돼요.</TextLine>
+        ) : (
+          <>
+            <TextLine kind="muted">{blocked ? '진행 중인 이용, 결제 또는 미납이 있으면 계정 정보를 삭제할 수 없어요.' : '현재 로그인한 계정의 이용 기록, 이용권, 포인트를 이 기기에서 삭제합니다.'}</TextLine>
+            <Button title={confirm ? '삭제 확인' : '현재 계정 및 정보 삭제'} disabled={blocked} danger={confirm} secondary={!confirm} onPress={() => {
+              if (!confirm) { setConfirm(true); return; }
+              change((value) => deleteCurrentMember(value));
+              router.dismissTo('/');
+            }} />
+          </>
+        )}
       </Card>
     </Page>
   );

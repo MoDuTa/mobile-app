@@ -10,6 +10,15 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     process.env.EXPO_PUBLIC_NAVER_MAP_CLIENT_ID = naverMapClientId;
   }
 
+  const apiBaseUrl =
+    process.env.EXPO_PUBLIC_API_BASE_URL?.trim() ||
+    process.env.API_URI?.trim() ||
+    '';
+
+  if (apiBaseUrl && !process.env.EXPO_PUBLIC_API_BASE_URL) {
+    process.env.EXPO_PUBLIC_API_BASE_URL = apiBaseUrl;
+  }
+
   const basePlugins = config.plugins ?? [];
 
   return {
@@ -18,6 +27,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     slug: config.slug ?? 'mobile-app',
     plugins: [
       ...basePlugins,
+      'expo-secure-store',
       [
         '@mj-studio/react-native-naver-map',
         {
@@ -43,6 +53,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     extra: {
       ...config.extra,
       naverMapClientId,
+      apiBaseUrl,
     },
   };
 };

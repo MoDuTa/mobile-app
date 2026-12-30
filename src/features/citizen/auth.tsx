@@ -2,12 +2,22 @@ import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Switch, TextInput, TouchableOpacity, View } from 'react-native';
 import {
+  performCitizenApiLogin,
+  performCitizenApiPasswordChange,
+} from '@/features/account/session-adapter';
+import { checkCitizenPasswordRules } from '@/features/account/validation';
+import { isApiConfigured } from '@/lib/api/config';
+import { getUserErrorMessage, isApiError } from '@/lib/api/errors';
+import { clearAuthSession } from '@/lib/api/token-store';
+import {
   changeCurrentPassword,
   demoProfile,
   normalizePhone,
   open,
   resetAccountPassword,
+  signInApiMember,
   signInMember,
+  signOutMember,
   signUpMember,
   useCitizen,
   type AuthProvider,
@@ -422,7 +432,10 @@ export function AuthLogin({ onComplete, onSignUp, standalone = false }: { onComp
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [phoneRequiredNotice, setPhoneRequiredNotice] = useState<string | null>(null);
   const [socialBusy, setSocialBusy] = useState<SocialProvider | null>(null);
+  const apiEnabled = isApiConfigured();
   const [pendingSocial, setPendingSocial] = useState<{
     provider: SocialProvider;
     phone: string;
@@ -441,11 +454,41 @@ export function AuthLogin({ onComplete, onSignUp, standalone = false }: { onComp
     onComplete?.();
   }
 
-  function submitCredentials() {
+  async function submitCredentials() {
     const trimmed = loginId.trim();
     const normalized = trimmed.toLowerCase();
     if (!trimmed || !password) {
       setError('아이디와 비밀번호를 모두 입력해 주세요.');
+      return;
+    }
+
+    setError('');
+    setPhoneRequiredNotice(null);
+
+    if (apiEnabled) {
+      setSubmitting(true);
+      try {
+        const outcome = await performCitizenApiLogin(normalized, password, rememberMe);
+        if (outcome.result === 'PHONE_REQUIRED') {
+          setPhoneRequiredNotice(
+            '전화번호 재등록이 필요한 계정이에요. 새 전화번호 등록 절차(API-ACC-91)를 마친 뒤 다시 로그인해 주세요.',
+          );
+          return;
+        }
+        change((value) =>
+          signInApiMember(value, {
+            sessionType: outcome.session.sessionType,
+            rememberMe,
+            account: outcome.account,
+            profileUnavailable: outcome.profileUnavailable,
+          }),
+        );
+        onComplete?.();
+      } catch (err) {
+        setError(getUserErrorMessage(err, '로그인에 실패했어요. 다시 시도해 주세요.'));
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
 
@@ -613,22 +656,29 @@ export function AuthLogin({ onComplete, onSignUp, standalone = false }: { onComp
       subtitle="하나의 계정으로 전국 공공자전거를 이용해 보세요."
     >
       <View style={authStyles.formSection}>
+        {state.logoutNotice ? (
+          <View style={authStyles.demoBox}>
+            <Chip tone="amber">로그아웃 안내</Chip>
+            <Copy style={authStyles.demoText}>{state.logoutNotice}</Copy>
+          </View>
+        ) : null}
+
         <Field
           label="아이디"
-          placeholder="아이디 입력 (체험: admin)"
+          placeholder={apiEnabled ? '아이디 입력 (영문 소문자·숫자 5~20자)' : '아이디 입력 (체험: admin)'}
           autoCapitalize="none"
           autoCorrect={false}
           autoComplete="username"
           value={loginId}
-          onChangeText={(value) => { setLoginId(value); setError(''); }}
+          onChangeText={(value) => { setLoginId(value); setError(''); setPhoneRequiredNotice(null); }}
         />
         <PasswordField
           label="비밀번호"
           placeholder="비밀번호 입력"
           value={password}
           returnKeyType="go"
-          onChangeText={(value) => { setPassword(value); setError(''); }}
-          onSubmitEditing={submitCredentials}
+          onChangeText={(value) => { setPassword(value); setError(''); setPhoneRequiredNotice(null); }}
+          onSubmitEditing={() => { void submitCredentials(); }}
         />
 
         <View style={authStyles.optionRow}>
@@ -652,9 +702,20 @@ export function AuthLogin({ onComplete, onSignUp, standalone = false }: { onComp
           </View>
         </View>
 
+        {phoneRequiredNotice ? (
+          <View style={authStyles.demoBox} accessibilityLiveRegion="polite">
+            <Chip tone="amber">전화번호 재등록 필요</Chip>
+            <Copy style={authStyles.demoText}>{phoneRequiredNotice}</Copy>
+          </View>
+        ) : null}
+
         {error ? <View accessibilityLiveRegion="polite"><TextLine kind="danger">{error}</TextLine></View> : null}
 
-        <Button title="로그인" disabled={socialBusy !== null} onPress={submitCredentials} />
+        <Button
+          title={submitting ? '로그인 중...' : '로그인'}
+          disabled={submitting || socialBusy !== null}
+          onPress={() => { void submitCredentials(); }}
+        />
       </View>
 
       <View style={authStyles.dividerRow}>
@@ -707,24 +768,26 @@ export function AuthLogin({ onComplete, onSignUp, standalone = false }: { onComp
         />
       </View>
 
-      <View style={authStyles.demoBox}>
-        <View style={authStyles.demoHeader}>
-          <Chip tone="plain">체험 계정 안내</Chip>
-          <TouchableOpacity
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            onPress={() => {
-              setLoginId('admin');
-              setPassword('admin');
-              setError('');
-            }}
-            style={authStyles.demoFillButton}
-          >
-            <Copy style={authStyles.demoFillText}>자동 입력</Copy>
-          </TouchableOpacity>
+      {!apiEnabled ? (
+        <View style={authStyles.demoBox}>
+          <View style={authStyles.demoHeader}>
+            <Chip tone="plain">체험 계정 안내</Chip>
+            <TouchableOpacity
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              onPress={() => {
+                setLoginId('admin');
+                setPassword('admin');
+                setError('');
+              }}
+              style={authStyles.demoFillButton}
+            >
+              <Copy style={authStyles.demoFillText}>자동 입력</Copy>
+            </TouchableOpacity>
+          </View>
+          <Copy style={authStyles.demoText}>아이디 admin · 비밀번호 admin으로 대여·결제·신고를 바로 체험할 수 있어요.</Copy>
         </View>
-        <Copy style={authStyles.demoText}>아이디 admin · 비밀번호 admin으로 대여·결제·신고를 바로 체험할 수 있어요.</Copy>
-      </View>
+      ) : null}
     </Page>
   );
 }
@@ -1100,20 +1163,68 @@ export function ResetPassword() {
   );
 }
 
-// F-ACC-07: 로그인 상태에서 비밀번호 변경
+// F-ACC-07: 로그인 상태에서 비밀번호 변경 (API-ACC-20)
 export function ChangePassword() {
   const { state, change } = useCitizen();
   const [currentPw, setCurrentPw] = useState('');
   const [nextPw, setNextPw] = useState('');
   const [confirmPw, setConfirmPw] = useState('');
   const [done, setDone] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const validPw = nextPw.length >= 8 && /[A-Za-z]/.test(nextPw) && /\d/.test(nextPw);
+  const pwRules = checkCitizenPasswordRules(nextPw, {
+    loginId: state.profile?.loginId,
+    phone: state.profile?.phone,
+  });
+  const validPw = state.authMode === 'api'
+    ? pwRules.isValid
+    : nextPw.length >= 8 && /[A-Za-z]/.test(nextPw) && /\d/.test(nextPw);
   const matchPw = nextPw.length > 0 && nextPw === confirmPw;
 
-  function submit() {
+  async function submit() {
     setError('');
+    if (!currentPw) {
+      setError('현재 비밀번호를 입력해 주세요.');
+      return;
+    }
+    if (!validPw) {
+      setError(
+        state.authMode === 'api'
+          ? '새 비밀번호는 영문 대·소문자, 숫자, 특수문자를 포함한 8~64자(공백·한글 불가, 아이디·전화번호와 다름)여야 해요.'
+          : '새 비밀번호는 영문·숫자 포함 8자 이상이어야 해요.',
+      );
+      return;
+    }
+    if (!matchPw) {
+      setError('새 비밀번호 확인이 일치하지 않아요.');
+      return;
+    }
+
+    if (state.authMode === 'api') {
+      setSubmitting(true);
+      try {
+        const outcome = await performCitizenApiPasswordChange(currentPw, nextPw);
+        if (outcome.result === 'CHANGED_LOGIN_REQUIRED') {
+          change((value) =>
+            signOutMember(value, '비밀번호가 변경됐어요. 새 비밀번호로 다시 로그인해 주세요.'),
+          );
+          return;
+        }
+        setDone(true);
+      } catch (err) {
+        if (isApiError(err) && err.code === 'ACC_CREDENTIAL_CHANGED') {
+          await clearAuthSession();
+          change((value) => signOutMember(value, getUserErrorMessage(err)));
+          return;
+        }
+        setError(getUserErrorMessage(err, '비밀번호를 변경하지 못했어요.'));
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     const acc = state.registeredAccounts.find((item) => item.id === state.profile?.id);
     if (!acc) {
       setError('일반 회원 계정에서만 비밀번호를 변경할 수 있어요.');
@@ -1123,22 +1234,20 @@ export function ChangePassword() {
       setError('현재 비밀번호가 일치하지 않아요.');
       return;
     }
-    if (!validPw) {
-      setError('새 비밀번호는 영문·숫자 포함 8자 이상이어야 해요.');
-      return;
-    }
-    if (!matchPw) {
-      setError('새 비밀번호 확인이 일치하지 않아요.');
-      return;
-    }
     change((value) => changeCurrentPassword(value, nextPw));
     setDone(true);
   }
 
   if (done) {
     return (
-      <Page title="비밀번호가 변경됐어요" subtitle="다음 로그인부터 새 비밀번호로 로그인해 주세요.">
-        <Button title="계정 설정으로 돌아가기" onPress={() => router.back()} />
+      <Page
+        title="비밀번호가 변경됐어요"
+        subtitle="다음 로그인부터 새 비밀번호로 로그인해 주세요."
+      >
+        <Button
+          title="계정 설정으로 돌아가기"
+          onPress={() => router.back()}
+        />
       </Page>
     );
   }
@@ -1146,10 +1255,29 @@ export function ChangePassword() {
   return (
     <Page title="비밀번호 변경" subtitle="현재 비밀번호를 확인한 뒤 새 비밀번호로 변경할 수 있어요.">
       <PasswordField label="현재 비밀번호" placeholder="현재 비밀번호 입력" value={currentPw} onChangeText={(v) => { setCurrentPw(v); setError(''); }} />
-      <PasswordField label="새 비밀번호" placeholder="영문·숫자 포함 8자 이상" value={nextPw} onChangeText={(v) => { setNextPw(v); setError(''); }} />
+      <PasswordField
+        label="새 비밀번호"
+        placeholder={state.authMode === 'api' ? '영문 대·소문자·숫자·특수문자 포함 8~64자' : '영문·숫자 포함 8자 이상'}
+        value={nextPw}
+        onChangeText={(v) => { setNextPw(v); setError(''); }}
+      />
+      {state.authMode === 'api' ? (
+        <View style={signUpStyles.rulesRow}>
+          <RuleBadge label="8~64자" ok={pwRules.hasLength} />
+          <RuleBadge label="대문자" ok={pwRules.hasUpper} />
+          <RuleBadge label="소문자" ok={pwRules.hasLower} />
+          <RuleBadge label="숫자" ok={pwRules.hasNumber} />
+          <RuleBadge label="특수문자" ok={pwRules.hasSpecial} />
+          <RuleBadge label="공백·한글 제외" ok={pwRules.noWhitespaceOrKorean} />
+        </View>
+      ) : null}
       <PasswordField label="새 비밀번호 확인" placeholder="새 비밀번호 한 번 더 입력" value={confirmPw} onChangeText={(v) => { setConfirmPw(v); setError(''); }} />
       {error ? <View accessibilityLiveRegion="polite"><TextLine kind="danger">{error}</TextLine></View> : null}
-      <Button title="비밀번호 변경" disabled={!currentPw || !validPw || !matchPw} onPress={submit} />
+      <Button
+        title={submitting ? '변경 중...' : '비밀번호 변경'}
+        disabled={submitting || !currentPw || !validPw || !matchPw}
+        onPress={() => { void submit(); }}
+      />
     </Page>
   );
 }
