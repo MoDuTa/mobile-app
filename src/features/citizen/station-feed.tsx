@@ -1,8 +1,25 @@
-import { createContext, useContext, useEffect, useMemo, useState, type Context as ReactContext, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type Context as ReactContext, type ReactNode } from 'react';
+import { DEFAULT_REPORT_TENANT_CODE, REPORT_TENANT_OPTIONS } from '@/features/report/tenants';
+import { getStationMap, isStationApiConfigured } from '@/features/station/api';
+import { getStationErrorMessage, isTenantRemovedError } from '@/features/station/errors';
+import { getDefaultBoundsForTenant, toLiveStationFromPublicSummary } from '@/features/station/mappers';
+import type { PublicStationSummary, StationMapBounds, StationMapCluster, StationTenantGuide } from '@/features/station/types';
 import { stations, type Station } from './data';
 
 export type MileageRule = { action: 'rent' | 'return'; points: number; enabled: boolean };
-export type LiveStation = Station & { mileage?: readonly MileageRule[] };
+export type LiveStation = Station & {
+  mileage?: readonly MileageRule[];
+  remoteStation?: PublicStationSummary;
+};
+
+export type RemoteStationMapState = {
+  loading: boolean;
+  error: string;
+  mode: 'POINTS' | 'CLUSTERS';
+  clusters: readonly StationMapCluster[];
+  tenantGuide: StationTenantGuide;
+  hasReturnStation: boolean;
+};
 
 export type StationSnapshot = {
   serverTime: number;
@@ -109,10 +126,29 @@ export function mileageRefresh(snapshot?: StationSnapshot, elapsed = 0): Mileage
 }
 
 type FeedFrame = { snapshot: StationSnapshot; receivedAt: number };
-type StationFeedValue = { stations: readonly LiveStation[]; refresh: MileageRefresh };
+type StationFeedValue = {
+  stations: readonly LiveStation[];
+  refresh: MileageRefresh;
+  isRemoteMode: boolean;
+  selectedTenantId: string;
+  removedTenantIds: readonly string[];
+  selectTenant: (tenantId: string) => void;
+  markTenantRemoved: (tenantId: string) => void;
+  updateRemoteBounds: (bounds: StationMapBounds) => void;
+  refreshRemoteMap: () => void;
+  remoteMapState: RemoteStationMapState;
+};
 const checkingRefresh: MileageRefresh = { status: 'checking' };
 const readyRefresh: MileageRefresh = { status: 'ready', remainingSeconds: 0 };
 const refreshingState: MileageRefresh = { status: 'refreshing' };
+const defaultRemoteMapState: RemoteStationMapState = {
+  loading: false,
+  error: '',
+  mode: 'POINTS',
+  clusters: [],
+  tenantGuide: 'NORMAL',
+  hasReturnStation: true,
+};
 
 const stationFeedContextHost = globalThis as typeof globalThis & {
   __modutaStationFeedContext?: ReactContext<StationFeedValue>;
@@ -121,26 +157,50 @@ const stationFeedContextHost = globalThis as typeof globalThis & {
 const Context = (stationFeedContextHost.__modutaStationFeedContext ??= createContext<StationFeedValue>({
   stations,
   refresh: checkingRefresh,
+  isRemoteMode: false,
+  selectedTenantId: DEFAULT_REPORT_TENANT_CODE,
+  removedTenantIds: [],
+  selectTenant: () => undefined,
+  markTenantRemoved: () => undefined,
+  updateRemoteBounds: () => undefined,
+  refreshRemoteMap: () => undefined,
+  remoteMapState: defaultRemoteMapState,
 }));
 const FrameContext = (stationFeedContextHost.__modutaStationFrameContext ??= createContext<FeedFrame | undefined>(undefined));
 
 export function StationFeedProvider({ children, subscribe = subscribeToDemoStations }: { children: ReactNode; subscribe?: Subscribe }) {
+  const isRemoteMode = isStationApiConfigured();
   const [frame, setFrame] = useState<FeedFrame>();
   const [status, setStatus] = useState<MileageRefresh['status']>('checking');
+  const [selectedTenantId, setSelectedTenantId] = useState<string>(DEFAULT_REPORT_TENANT_CODE);
+  const [removedTenantIds, setRemovedTenantIds] = useState<string[]>([]);
+  const [remoteBounds, setRemoteBounds] = useState<StationMapBounds>(() =>
+    getDefaultBoundsForTenant(DEFAULT_REPORT_TENANT_CODE),
+  );
+  const [remoteStations, setRemoteStations] = useState<readonly LiveStation[]>([]);
+  const [remoteMapState, setRemoteMapState] = useState<RemoteStationMapState>({
+    ...defaultRemoteMapState,
+    loading: isRemoteMode,
+  });
+  const [remoteReloadSeq, setRemoteReloadSeq] = useState(0);
+  const mapRequestSeqRef = useRef(0);
 
-  useEffect(() => subscribe((snapshot) => {
-    if (!Number.isFinite(snapshot.serverTime)) return;
-    const receivedAt = performance.now();
-    setFrame((current) => {
-      if (current && current.snapshot.serverTime > snapshot.serverTime) return current;
-      setStatus(mileageRefresh(snapshot, 0).status);
-      return { snapshot, receivedAt };
+  useEffect(() => {
+    if (isRemoteMode) return;
+    return subscribe((snapshot) => {
+      if (!Number.isFinite(snapshot.serverTime)) return;
+      const receivedAt = performance.now();
+      setFrame((current) => {
+        if (current && current.snapshot.serverTime > snapshot.serverTime) return current;
+        setStatus(mileageRefresh(snapshot, 0).status);
+        return { snapshot, receivedAt };
+      });
     });
-  }), [subscribe]);
+  }, [isRemoteMode, subscribe]);
 
   // Transition shared refresh status only at expiration boundaries (mileageRefreshAt or snapshotMaxAge), avoiding 1-second re-renders.
   useEffect(() => {
-    if (!frame) return;
+    if (isRemoteMode || !frame) return;
     const { snapshot, receivedAt } = frame;
     if (mileageRefresh(snapshot, 0).status !== 'ready') return;
     const remaining = snapshot.mileageRefreshAt - snapshot.serverTime;
@@ -150,15 +210,158 @@ export function StationFeedProvider({ children, subscribe = subscribeToDemoStati
       setStatus(mileageRefresh(snapshot, elapsed).status);
     }, nextBoundaryMs);
     return () => clearTimeout(timer);
-  }, [frame]);
+  }, [isRemoteMode, frame]);
 
-  const currentStations = frame?.snapshot.stations ?? stations;
+  const markTenantRemoved = useCallback(
+    (tenantId: string) => {
+      mapRequestSeqRef.current += 1;
+      setRemovedTenantIds((prev) => {
+        const nextRemoved = prev.includes(tenantId) ? prev : [...prev, tenantId];
+        if (tenantId === selectedTenantId) {
+          setRemoteStations([]);
+          const fallbackTenant = REPORT_TENANT_OPTIONS.find(
+            (opt) => !nextRemoved.includes(opt.code),
+          )?.code;
+          if (fallbackTenant) {
+            setSelectedTenantId(fallbackTenant);
+            setRemoteBounds(getDefaultBoundsForTenant(fallbackTenant));
+            setRemoteMapState({ ...defaultRemoteMapState, loading: true });
+          } else {
+            setRemoteMapState({
+              loading: false,
+              error: '운영이 종료되어 철거된 지자체예요. 이전 이용 내역은 내역 화면에서 확인할 수 있어요.',
+              mode: 'POINTS',
+              clusters: [],
+              tenantGuide: 'ENDED_RETURN_ONLY',
+              hasReturnStation: false,
+            });
+          }
+        }
+        return nextRemoved;
+      });
+    },
+    [selectedTenantId],
+  );
+
+  useEffect(() => {
+    if (!isRemoteMode) return;
+    if (removedTenantIds.includes(selectedTenantId)) return;
+    let active = true;
+    const seq = ++mapRequestSeqRef.current;
+
+    getStationMap(selectedTenantId, remoteBounds)
+      .then((res) => {
+        if (!active || mapRequestSeqRef.current !== seq) return;
+        if (res.mode === 'CLUSTERS') {
+          setRemoteStations([]);
+          setRemoteMapState({
+            loading: false,
+            error: '',
+            mode: 'CLUSTERS',
+            clusters: res.data,
+            tenantGuide: res.page.tenantGuide,
+            hasReturnStation: res.page.hasReturnStation,
+          });
+        } else {
+          setRemoteStations(res.data.map(toLiveStationFromPublicSummary));
+          setRemoteMapState({
+            loading: false,
+            error: '',
+            mode: 'POINTS',
+            clusters: [],
+            tenantGuide: res.page.tenantGuide,
+            hasReturnStation: res.page.hasReturnStation,
+          });
+        }
+      })
+      .catch((err) => {
+        if (!active || mapRequestSeqRef.current !== seq) return;
+        if (isTenantRemovedError(err)) {
+          markTenantRemoved(selectedTenantId);
+          return;
+        }
+        setRemoteStations([]);
+        setRemoteMapState((prev) => ({
+          ...prev,
+          loading: false,
+          error: getStationErrorMessage(err),
+          clusters: [],
+        }));
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isRemoteMode, selectedTenantId, remoteBounds, removedTenantIds, remoteReloadSeq, markTenantRemoved]);
+
+  const selectTenant = useCallback(
+    (tenantId: string) => {
+      if (tenantId === selectedTenantId || removedTenantIds.includes(tenantId)) return;
+      mapRequestSeqRef.current += 1;
+      setRemoteStations([]);
+      setRemoteBounds(getDefaultBoundsForTenant(tenantId));
+      setRemoteMapState({
+        ...defaultRemoteMapState,
+        loading: true,
+      });
+      setSelectedTenantId(tenantId);
+    },
+    [selectedTenantId, removedTenantIds],
+  );
+
+  const updateRemoteBounds = useCallback(
+    (nextBounds: StationMapBounds) => {
+      if (!isRemoteMode || removedTenantIds.includes(selectedTenantId)) return;
+      setRemoteBounds((prev) => {
+        if (
+          Math.abs(prev.south - nextBounds.south) < 0.0005 &&
+          Math.abs(prev.north - nextBounds.north) < 0.0005 &&
+          Math.abs(prev.west - nextBounds.west) < 0.0005 &&
+          Math.abs(prev.east - nextBounds.east) < 0.0005
+        ) {
+          return prev;
+        }
+        return nextBounds;
+      });
+    },
+    [isRemoteMode, removedTenantIds, selectedTenantId],
+  );
+
+  const refreshRemoteMap = useCallback(() => {
+    if (!isRemoteMode || removedTenantIds.includes(selectedTenantId)) return;
+    setRemoteMapState((prev) => ({ ...prev, loading: true, error: '' }));
+    setRemoteReloadSeq((seq) => seq + 1);
+  }, [isRemoteMode, removedTenantIds, selectedTenantId]);
+
+  const currentStations = isRemoteMode ? remoteStations : (frame?.snapshot.stations ?? stations);
   const stableRefresh = status === 'ready' ? readyRefresh : status === 'refreshing' ? refreshingState : checkingRefresh;
 
   // Keep feed value referentially stable so the map and markers never re-render on 1-second timer ticks.
   const value = useMemo<StationFeedValue>(
-    () => ({ stations: currentStations, refresh: stableRefresh }),
-    [currentStations, stableRefresh],
+    () => ({
+      stations: currentStations,
+      refresh: stableRefresh,
+      isRemoteMode,
+      selectedTenantId,
+      removedTenantIds,
+      selectTenant,
+      markTenantRemoved,
+      updateRemoteBounds,
+      refreshRemoteMap,
+      remoteMapState,
+    }),
+    [
+      currentStations,
+      stableRefresh,
+      isRemoteMode,
+      selectedTenantId,
+      removedTenantIds,
+      selectTenant,
+      markTenantRemoved,
+      updateRemoteBounds,
+      refreshRemoteMap,
+      remoteMapState,
+    ],
   );
 
   return (
